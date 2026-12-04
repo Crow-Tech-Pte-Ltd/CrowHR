@@ -12,6 +12,7 @@ import { ctxFor, hire } from "../packages/core/src/employees/lifecycle.ts";
 import type { PeoplePorts } from "../packages/core/src/employees/ports.ts";
 import { orgScope, schema } from "../packages/core/src/index.ts";
 import { applyLeave } from "../packages/core/src/leave/apply.ts";
+import { dayInfo, loadEmployeeTime } from "../packages/core/src/leave/calendar.ts";
 import { ensureLeaveSetup } from "../packages/core/src/leave/defaults.ts";
 import { hirePayload, type seedBasicStructure } from "../packages/core/src/testing/people-harness.ts";
 import { decideTask } from "../packages/core/src/workflows/engine.ts";
@@ -34,13 +35,6 @@ const addDays = (date: string, n: number) => {
   return iso(d);
 };
 const mondayOf = (date: string) => addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
-/** First Monday–Friday on or after `date`. */
-const weekday = (date: string) => {
-  let d = date;
-  while ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) d = addDays(d, 1);
-  return d;
-};
-
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n").toString("base64");
 
 export async function seedLeave(orgId: string, p: SeededPeople) {
@@ -138,8 +132,17 @@ export async function seedLeave(orgId: string, p: SeededPeople) {
     const row = await orgScope(db, orgId).findById(schema.leaveRequests, r.id);
     if (approved && row?.approvalRequestId) await approve(row.approvalRequestId);
   };
+  const nextLeaveDay = async (employeeId: string, from: string) => {
+    const time = await loadEmployeeTime(db, orgId, employeeId);
+    for (let offset = 0; offset < 14; offset++) {
+      const date = addDays(from, offset);
+      const day = dayInfo(time, date);
+      if (day.employed && day.minutes > 0 && !day.holiday) return date;
+    }
+    throw new Error(`seed: no working day for leave within two weeks of ${from}`);
+  };
   const mon = mondayOf(todaySg());
-  const sickDay = weekday(addDays(mon, 1));
+  const sickDay = await nextLeaveDay(nadia, addDays(mon, 1));
   await apply("leaveStaff", nadia, {
     leaveTypeId: typeId("sick_outpatient"),
     startDate: sickDay,
@@ -167,7 +170,7 @@ export async function seedLeave(orgId: string, p: SeededPeople) {
     reason: "Baby Yu Xuan",
   });
   // Pending: Wei Ming's half day after his paternity leave.
-  const halfDay = weekday(addDays(babyBorn, 31));
+  const halfDay = await nextLeaveDay(weiMing, addDays(babyBorn, 31));
   await apply(
     "leaveDad",
     weiMing,
