@@ -1,0 +1,9 @@
+version: 1
+checks:
+  - id: dependency-tests
+    runner: {toolchain: crowhr}
+    paths: [bun.lock, package.json, "**/package.json", oksa.yaml]
+    timeout: 30m
+    run:
+      - oksa-bun-deps
+      - bunx --no-install vitest run --project sg-rules --maxWorkers=1
