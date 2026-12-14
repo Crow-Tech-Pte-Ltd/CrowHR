@@ -62,6 +62,39 @@ export interface RunItemInput {
   source: "manual" | "attendance" | "leave";
   /** Snapshotted leave rate basis, shown in payslip working. */
   rateExplanation?: string;
+  /**
+   * Approved overtime from attendance only: how the day it was worked was classified and the pay it
+   * is priced on, snapshotted at compute. Absent on manual items and in snapshots from before it
+   * existed: those are priced on the pay at the end of the run's period.
+   */
+  overtimeBasis?: OvertimeBasis;
+}
+
+/**
+ * Employment Act Part 4 facts of the day overtime was worked (spec "Payroll overtime feed"): late
+ * overtime is paid in a later run, and neither a later pay change nor a later role change moves it
+ * in or out of statutory pay.
+ */
+export interface OvertimeBasis {
+  /** The day worked: the date the Part 4 rules and the pay below are taken at. */
+  workDate: string;
+  /**
+   * Part 4 coverage as classified when the claim was made and approved; null when the feed doesn't
+   * classify (then the facts below decide). `false` means contractual: an amount must be entered.
+   */
+  statutory: boolean | null;
+  /**
+   * How basic pay was paid on the day; null when no pay or employment record covers it, so nothing
+   * about the day is known and an amount must be entered. Statutory overtime is priced only for
+   * monthly pay.
+   */
+  payBasis: "monthly" | "hourly" | null;
+  /** Monthly basic pay on the day, in cents; null when paid by the hour or unknown. */
+  monthlyBasicCents: number | null;
+  isWorkman: boolean;
+  isManagerOrExecutive: boolean;
+  /** The employment record on the day marks the employee as covered by the Employment Act at all. */
+  eaCovered: boolean;
 }
 
 export interface CompensationSegment {
@@ -146,6 +179,8 @@ export interface PayInput {
     isWorkman: boolean;
     /** Manager or executive: never Part 4. Absent (false) in snapshots taken before the flag existed. */
     isManagerOrExecutive?: boolean;
+    /** Marked as not covered by the Employment Act at all (no Part 4). Absent (covered) unless set. */
+    eaCovered?: boolean;
   };
   employment: {
     hireDate: string;

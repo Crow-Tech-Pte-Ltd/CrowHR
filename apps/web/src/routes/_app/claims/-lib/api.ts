@@ -12,6 +12,7 @@ import type {
 import { queryOptions } from "@tanstack/react-query";
 import { ApiError } from "../../../../lib/api.ts";
 import { api } from "../../people/-lib/api.ts";
+import { CLAIMS_PAGE_SIZE } from "./paging.ts";
 
 export { errorCode, errorDetails, errorMessage, fieldErrors } from "../../people/-lib/api.ts";
 export type {
@@ -72,7 +73,7 @@ export const claimListQuery = (p: ClaimListParams) =>
     queryFn: () =>
       api<Page<ClaimRowDto>>(
         "GET",
-        `/claims${qs({ ...p, mine: p.mine ? "true" : undefined, pageSize: p.pageSize ?? 100 })}`,
+        `/claims${qs({ ...p, mine: p.mine ? "true" : undefined, pageSize: p.pageSize ?? CLAIMS_PAGE_SIZE })}`,
       ),
   });
 

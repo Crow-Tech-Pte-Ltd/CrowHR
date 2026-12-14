@@ -10,8 +10,18 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { displayDate } from "../employees/dates.ts";
 import { createReportingScopeResolver } from "../employees/reports/reporting-scope.ts";
+import { AppError } from "../errors.ts";
 import type { InboxSource, SubjectAdapter, WorkflowPlugin } from "../workflows/types.ts";
-import { loadClaim, MONTHLY_OT_LIMIT_MINUTES, minutesText, monthMinutes, setClaimStatus } from "./overtime.ts";
+import { lockEmployeeAttendance } from "./locks.ts";
+import {
+  dayOvertime,
+  excessClaimMessage,
+  loadClaim,
+  MONTHLY_OT_LIMIT_MINUTES,
+  minutesText,
+  monthMinutes,
+  setClaimStatus,
+} from "./overtime.ts";
 import { latestEndedPeriod, periodLabel, submittableFrom } from "./periods.ts";
 import { loadAttendanceSettings } from "./settings.ts";
 import { hourlyPayrollDay, timesheets, totalsOf } from "./timesheet.ts";
@@ -20,7 +30,10 @@ import { latestTimesheets, loadTimesheet, setDecided, toTimesheetViews, unsubmit
 /**
  * The `overtime` subject (spec "Overtime and claims"): the manager approves; approval records the
  * approved minutes in the decision's transaction. The month's OT against the 72-hour limit is shown
- * as context and never blocks.
+ * as context and never blocks. A claim is only ever approved for what the timesheet supports when
+ * the decision is made: the summary shows the overtime on the day now, and approving a claim the
+ * day no longer supports (a punch was corrected after the claim) is refused so it never reaches
+ * payroll. Rejecting is always possible.
  */
 
 const attributes = z.object({ typeCode: z.enum(["statutory", "contractual"]) });
@@ -38,30 +51,56 @@ export function overtimeAdapter(deps: AppDeps): SubjectAdapter<Attrs> {
       const others = await monthMinutes(db, ref.orgId, claim.employeeId, claim.workDate, claim.id);
       const withThis = others + claim.claimedMinutes;
       const month = displayDate(`${claim.workDate.slice(0, 7)}-01`).replace(/^1 /, "");
+      // A pending claim shows the timesheet as it is now: punches may have been corrected since.
+      const { minutes: supported } =
+        claim.status === "pending"
+          ? await dayOvertime(db, deps, ref.orgId, claim.employeeId, claim.workDate)
+          : { minutes: claim.computedMinutes };
       const lines = [
         { label: "Date", value: displayDate(claim.workDate) },
         { label: "Claimed", value: minutesText(claim.claimedMinutes) },
-        { label: "From timesheet", value: minutesText(claim.computedMinutes) },
+        { label: "From timesheet", value: supported ? minutesText(supported) : "None" },
         {
           label: "Basis",
-          value: claim.statutory ? "Statutory (Employment Act Part 4)" : "Contractual (not covered by Part 4)",
+          value: claim.statutory
+            ? "Statutory (Employment Act Part 4)"
+            : "Contractual (Part 4 doesn't apply, or no record for the date)",
         },
       ];
       if (claim.reason) lines.push({ label: "Reason", value: claim.reason });
       const over = withThis > MONTHLY_OT_LIMIT_MINUTES;
-      return {
-        title: `Overtime, ${displayDate(claim.workDate)}`,
-        lines,
-        context: [
-          {
-            label: `OT in ${month}`,
-            value: `${minutesText(withThis)} of 72 h${over ? " (over the 72-hour monthly limit: lawful only with an MOM exemption)" : ""}`,
-          },
-        ],
-      };
+      const context = [
+        {
+          label: `OT in ${month}`,
+          value: `${minutesText(withThis)} of 72 h${over ? " (over the 72-hour monthly limit: lawful only with an MOM exemption)" : ""}`,
+        },
+      ];
+      if (claim.status === "pending" && supported !== claim.computedMinutes) {
+        context.push({
+          label: "Changed since it was claimed",
+          value: `The timesheet showed ${minutesText(claim.computedMinutes)} of overtime when this was claimed and shows ${supported ? minutesText(supported) : "no overtime"} now. ${
+            claim.claimedMinutes > supported
+              ? "It can't be approved as claimed: reject it with a comment and the employee can claim again."
+              : "The claim is still within it."
+          }`,
+        });
+      }
+      return { title: `Overtime, ${displayDate(claim.workDate)}`, lines, context };
     },
     async onApproved(db, ref, decision) {
-      const claim = await loadClaim(db, ref.orgId, ref.subjectId);
+      // Under the employee's attendance lock, taken before anything else here: a punch, correction or
+      // void in flight has finished (and the timesheet below shows it), and the next waits for this.
+      const found = await loadClaim(db, ref.orgId, ref.subjectId);
+      await lockEmployeeAttendance(db, ref.orgId, found.employeeId);
+      const claim = await loadClaim(db, ref.orgId, ref.subjectId, { lock: true });
+      if (claim.status !== "pending") return;
+      const { minutes: supported } = await dayOvertime(db, deps, ref.orgId, claim.employeeId, claim.workDate);
+      if (claim.claimedMinutes > supported) {
+        throw new AppError("conflict", excessClaimMessage(claim, supported), {
+          claimedMinutes: claim.claimedMinutes,
+          computedMinutes: supported,
+        });
+      }
       await setClaimStatus(db, ref.orgId, ref.subjectId, "approved", decision.decidedAt, claim.claimedMinutes);
     },
     onRejected: (db, ref, decision) => setClaimStatus(db, ref.orgId, ref.subjectId, "rejected", decision.decidedAt),

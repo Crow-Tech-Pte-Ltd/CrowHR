@@ -14,7 +14,7 @@ import {
 import { migrationsFolder } from "@crowhr/core/migrations-folder";
 import { runBackup, UNENCRYPTED_KEY_WARNING } from "../backup/backup.ts";
 import { createPgDumper } from "../backup/pg-tools.ts";
-import { restoreBackup } from "../backup/restore.ts";
+import { restoreBackup, resumeRestore } from "../backup/restore.ts";
 import { ConfigError, loadConfig, type ServerConfig } from "../config.ts";
 import { waitForDatabase } from "../db/wait.ts";
 import { type Database, openDatabase } from "../db.ts";
@@ -48,8 +48,10 @@ Commands
       Write a backup archive (database, uploaded files, encryption key) to /backups.
       Encrypted when BACKUP_PASSPHRASE or a passphrase option is given.
   restore <file> [--force] [--secrets-only] [--passphrase-file <file>] [--no-restart]
+  restore --resume [--no-restart]
       Restore a backup archive. --force is required when the database already has data.
       --secrets-only restores just the encryption key (after losing the data volume).
+      --resume finishes a restore that stopped part-way (the app stays offline until then).
   migrate
       Apply pending database migrations (the app also does this on start).
   doctor
@@ -315,32 +317,30 @@ async function restore(config: ServerConfig, database: Database, args: string[],
       force: { type: "boolean", default: false },
       "secrets-only": { type: "boolean", default: false },
       "no-restart": { type: "boolean", default: false },
+      resume: { type: "boolean", default: false },
       passphrase: { type: "string" },
       "passphrase-file": { type: "string" },
     },
   });
   const [file] = positionals;
-  if (!file) {
+  if (values.resume) {
+    if (file || values.force || values["secrets-only"]) {
+      io.err("Usage: crowhr restore --resume [--no-restart] (it takes no file, --force or --secrets-only).");
+      return 64;
+    }
+  } else if (!file) {
     io.err(
-      "Usage: crowhr restore <file> [--force] [--secrets-only]. Backups are in /backups: docker compose exec app ls /backups",
+      "Usage: crowhr restore <file> [--force] [--secrets-only], or crowhr restore --resume. Backups are in /backups: docker compose exec app ls /backups",
     );
     return 64;
   }
-  const archive = isAbsolute(file)
-    ? file
-    : file.includes("/")
-      ? join(process.cwd(), file)
-      : join(config.BACKUP_DIR, file);
   const bundled = readBundledMigrations(migrationsFolder);
   const logger = createJsonConsoleLogger({ level: "warn" });
   if (database.driver !== "postgres" && !values["secrets-only"]) {
     io.err("Restore needs PostgreSQL. This server uses PGlite (development).");
     return 1;
   }
-  io.out(`Restoring ${archive} …`);
-  const result = await restoreBackup({
-    archive,
-    passphrase: readPassphrase(values, config),
+  const environment = {
     db: database.db,
     dumper: createPgDumper(config.DATABASE_URL),
     backupDir: config.BACKUP_DIR,
@@ -348,16 +348,36 @@ async function restore(config: ServerConfig, database: Database, args: string[],
     filesDir: config.FILE_STORAGE_DIR,
     keyFile: config.SECRET_KEY_FILE,
     envKey: config.CROWHR_SECRET_KEY,
-    bundledTags: bundled.map((m) => m.tag),
-    force: values.force ?? false,
-    secretsOnly: values["secrets-only"] ?? false,
     migrate: () => migrateOnStart({ config: { ...config, BACKUP_BEFORE_MIGRATE: false }, database, logger }),
+    lock: database.lock,
+    progress: io.out,
     logger,
-  });
-  const m = result.manifest;
+  };
+  let result: Awaited<ReturnType<typeof restoreBackup>>;
+  if (values.resume) {
+    io.out("Finishing the interrupted restore …");
+    result = await resumeRestore(environment);
+  } else {
+    const archive = isAbsolute(file as string)
+      ? (file as string)
+      : (file as string).includes("/")
+        ? join(process.cwd(), file as string)
+        : join(config.BACKUP_DIR, file as string);
+    io.out(`Restoring ${archive} …`);
+    result = await restoreBackup({
+      ...environment,
+      archive,
+      passphrase: readPassphrase(values, config),
+      bundledTags: bundled.map((m) => m.tag),
+      force: values.force ?? false,
+      secretsOnly: values["secrets-only"] ?? false,
+    });
+  }
+  const m = result.backup;
+  const contents = `the database, ${result.restored.files} uploaded file(s)${result.restored.key ? " and the encryption key" : ""} from a backup made ${m.createdAt} by Crow HR ${m.appVersion}.`;
   io.out(
     result.restored.database
-      ? `Restored the database, ${result.restored.files} uploaded file(s)${result.restored.key ? " and the encryption key" : ""} from a backup made ${m.createdAt} by Crow HR ${m.appVersion}.`
+      ? `${result.resumed ? "Finished the interrupted restore. Restored" : "Restored"} ${contents}`
       : `Restored the encryption key to ${config.SECRET_KEY_FILE}.`,
   );
   for (const w of result.warnings) io.err(`WARNING: ${w}`);

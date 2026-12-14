@@ -54,8 +54,18 @@ import {
   fieldErrors,
   summaryQuery,
 } from "./-lib/api.ts";
-import { compareClaimNumbers } from "./-lib/claim-number.ts";
 import { ClaimSheet } from "./-lib/claim-sheet.tsx";
+import { ClaimsPager } from "./-lib/pager.tsx";
+import {
+  CLAIMS_PAGE_SIZE,
+  clampPage,
+  pageSubtotal,
+  parsePage,
+  paymentDialogAction,
+  reconcileSelection,
+  subtotalScope,
+} from "./-lib/paging.ts";
+import { apiToSorting, parseSort, SORT_COLUMNS, sortingToApi, WAITING_SORT_COLUMNS } from "./-lib/sort.ts";
 import { ClaimStatusPill } from "./-lib/ui.tsx";
 
 interface AdminSearch {
@@ -64,12 +74,24 @@ interface AdminSearch {
   type?: string;
   from?: string;
   to?: string;
+  /** 1-based page of the list; absent for the first. */
+  page?: number;
+  /** One of the list API's sorts (`-totalCents`); absent for the tab's own order. */
+  sort?: string;
 }
 
 export const Route = createFileRoute("/_app/claims/admin")({
   validateSearch: (s: Record<string, unknown>): AdminSearch => {
     const str = (k: string) => (typeof s[k] === "string" && s[k] ? (s[k] as string) : undefined);
-    return { status: str("status"), q: str("q"), type: str("type"), from: str("from"), to: str("to") };
+    return {
+      status: str("status"),
+      q: str("q"),
+      type: str("type"),
+      from: str("from"),
+      to: str("to"),
+      page: parsePage(s.page),
+      sort: parseSort(s.sort),
+    };
   },
   component: ClaimsAdminPage,
 });
@@ -156,8 +178,14 @@ function ClaimsAdminPage() {
   const qc = useQueryClient();
   const status = search.status ?? "submitted";
   const [q, setQ] = React.useState(search.q ?? "");
-  const [selected, setSelected] = React.useState<Set<string>>(new Set());
-  const [payOpen, setPayOpen] = React.useState(false);
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
+  /** The payment dialog: the claims it was opened for (a snapshot) and whether a request was sent for them; null while closed. */
+  const [pay, setPay] = React.useState<{ rows: readonly ClaimRowDto[]; sent: boolean } | null>(null);
+  /** Whether that request is on its way to the server right now. */
+  const [paySending, setPaySending] = React.useState(false);
+  // The dialog keeps showing its claims while it fades out.
+  const lastPayRows = React.useRef<readonly ClaimRowDto[]>([]);
+  if (pay) lastPayRows.current = pay.rows;
   const scopes = me.permissions["claims:read"] ?? [];
   const isAll = scopes.includes("all");
   const canPay = can(me, "claims:pay");
@@ -172,34 +200,76 @@ function ClaimsAdminPage() {
   React.useEffect(() => {
     const id = setTimeout(() => {
       if ((search.q ?? "") !== q)
-        void navigate({ search: (s: AdminSearch) => ({ ...s, q: q || undefined }), replace: true });
+        void navigate({ search: (s: AdminSearch) => ({ ...s, q: q || undefined, page: undefined }), replace: true });
     }, 200);
     return () => clearTimeout(id);
   }, [q, search.q, navigate]);
 
+  const page = search.page ?? 1;
+  const sort = search.sort ?? (status === "submitted" ? "submittedAt" : "-createdAt");
+  const sortColumns = status === "submitted" ? WAITING_SORT_COLUMNS : SORT_COLUMNS;
   const list = useQuery(
     claimListQuery({
       status: status === "all" ? undefined : status,
       q: search.q,
       claimTypeId: search.type,
-      sort: status === "submitted" ? "submittedAt" : "-createdAt",
+      sort,
+      page,
     }),
   );
   const types = useQuery({ ...claimTypesQuery(true), enabled: can(me, "claim_types:read") });
   const rows = list.data?.items ?? [];
+  const total = list.data?.total;
+  const setPage = (next: number) =>
+    void navigate({ search: (s: AdminSearch) => ({ ...s, page: next > 1 ? next : undefined }) });
+  // A page past the end (claims were paid or withdrawn, or an old link) goes to the last page that exists.
+  React.useEffect(() => {
+    if (total === undefined) return;
+    const last = clampPage(page, total, CLAIMS_PAGE_SIZE);
+    if (last !== page)
+      void navigate({ search: (s: AdminSearch) => ({ ...s, page: last > 1 ? last : undefined }), replace: true });
+  }, [total, page, navigate]);
   const selectable = canPay && status === "approved";
   const payable = rows.filter((r) => r.status === "approved" && !r.reservedByPayrollRun);
-  const selectedRows = rows.filter((r) => selected.has(r.id));
-  // Clear the selection when the tab changes.
-  const [lastStatus, setLastStatus] = React.useState(status);
-  if (lastStatus !== status) {
-    setLastStatus(status);
+  const payableIds = payable.map((r) => r.id);
+  // Payment selection belongs to the result set on screen: it starts again when the tab, search,
+  // type, sort or page changes, and after a refetch only the claims still payable in these rows stay
+  // ticked (stored, so one that dropped out and came back is not ticked again). The button, its
+  // count and the payment dialog therefore always describe the same claims.
+  const scope = `${status}|${search.q ?? ""}|${search.type ?? ""}|${sort}|${page}`;
+  const [lastScope, setLastScope] = React.useState(scope);
+  const scopeChanged = lastScope !== scope;
+  if (scopeChanged) {
+    setLastScope(scope);
     setSelected(new Set());
   }
+  const selection = scopeChanged ? new Set<string>() : reconcileSelection(selected, payableIds);
+  if (!scopeChanged && list.data && selection !== selected) setSelected(selection);
+  const selectedRows = rows.filter((r) => selection.has(r.id));
+  const selectedKey = selectedRows.map((r) => r.id).join(",");
+
+  // A payment dialog is for the claims ticked when it opened. If a refetch changes that set (a claim
+  // was picked up by payroll, paid or withdrawn) before anything was sent, close it and say so rather
+  // than pay a different set. While the payment is on its way, leave it: its own outcome is reported.
+  // After a sent payment failed, close it without a notice (the error was shown, and a lost response
+  // may hide that the server committed) and refresh the list.
+  React.useEffect(() => {
+    if (!pay) return;
+    const action = paymentDialogAction(
+      pay.rows.map((r) => r.id),
+      selectedKey ? selectedKey.split(",") : [],
+      { sending: paySending, sent: pay.sent },
+    );
+    if (action === "keep") return;
+    setPay(null);
+    if (action === "close-with-notice")
+      toast(tWorkflow("The ticked claims changed, so nothing was marked paid. Tick the claims again."));
+    else void qc.invalidateQueries({ queryKey: claimKeys.all });
+  }, [pay, selectedKey, paySending, tWorkflow, qc]);
 
   const toggle = (id: string, on: boolean) =>
     setSelected((s) => {
-      const next = new Set(s);
+      const next = new Set(reconcileSelection(s, payableIds));
       if (on) next.add(id);
       else next.delete(id);
       return next;
@@ -212,16 +282,16 @@ function ClaimsAdminPage() {
             id: "select",
             header: () => (
               <Checkbox
-                aria-label={tWorkflow("Select all claims to mark paid")}
-                checked={payable.length > 0 && payable.every((r) => selected.has(r.id))}
-                onCheckedChange={(v) => setSelected(v ? new Set(payable.map((r) => r.id)) : new Set())}
+                aria-label={tWorkflow("Select all claims on this page to mark paid")}
+                checked={payable.length > 0 && payable.every((r) => selection.has(r.id))}
+                onCheckedChange={(v) => setSelected(v ? new Set(payableIds) : new Set())}
               />
             ),
             cell: ({ row }: { row: { original: ClaimRowDto } }) => (
               <Checkbox
                 aria-label={tWorkflow("Select {arg1}", { arg1: row.original.claimNumber ?? "" })}
                 disabled={row.original.reservedByPayrollRun}
-                checked={selected.has(row.original.id)}
+                checked={selection.has(row.original.id)}
                 onClick={(e) => e.stopPropagation()}
                 onCheckedChange={(v) => toggle(row.original.id, !!v)}
               />
@@ -231,11 +301,10 @@ function ClaimsAdminPage() {
       : []),
     {
       id: "claim",
+      sortDescFirst: SORT_COLUMNS.claim?.descFirst,
       header: tWorkflow("Claim"),
       accessorFn: (r) => r.claimNumber ?? undefined,
-      // Numeric (C-9999 before C-10000); drafts have no number and stay last either way.
-      sortUndefined: "last",
-      sortingFn: (a, b) => compareClaimNumbers(a.original.claimNumber, b.original.claimNumber),
+      // Sorted by the server, in number order (C-9999 before C-10000), drafts last.
       cell: ({ row }) => (
         <Link
           to="/claims/$claimId"
@@ -243,12 +312,13 @@ function ClaimsAdminPage() {
           className="focus-ring num rounded-sm font-medium hover:underline"
           tabIndex={-1}
         >
-          {row.original.claimNumber}
+          {row.original.claimNumber ?? <span className="text-primary-300">{tWorkflow("Draft")}</span>}
         </Link>
       ),
     },
     {
       id: "employee",
+      enableSorting: false,
       header: tWorkflow("Employee"),
       accessorFn: (r) => r.employee.name,
       cell: ({ row }) => (
@@ -260,6 +330,7 @@ function ClaimsAdminPage() {
     },
     {
       id: "department",
+      enableSorting: false,
       header: tWorkflow("Department"),
       accessorFn: (r) => r.employee.departmentName ?? "",
       cell: ({ getValue }) => <span className="whitespace-nowrap">{(getValue() as string) || "—"}</span>,
@@ -267,6 +338,7 @@ function ClaimsAdminPage() {
     },
     {
       id: "types",
+      enableSorting: false,
       header: tWorkflow("For"),
       accessorFn: (r) => r.typeNames.join(", "),
       cell: ({ row }) => (
@@ -280,6 +352,7 @@ function ClaimsAdminPage() {
     },
     {
       id: "dates",
+      enableSorting: false,
       header: tWorkflow("Expenses"),
       accessorFn: (r) => r.expenseFrom ?? "",
       cell: ({ row }) => (
@@ -292,6 +365,7 @@ function ClaimsAdminPage() {
     },
     {
       id: "amount",
+      sortDescFirst: SORT_COLUMNS.amount?.descFirst,
       header: tWorkflow("Amount"),
       accessorFn: (r) => r.totalCents,
       cell: ({ row }) => <span className="num">{formatMoney(row.original.totalCents)}</span>,
@@ -303,6 +377,7 @@ function ClaimsAdminPage() {
       ? [
           {
             id: "waiting",
+            sortDescFirst: WAITING_SORT_COLUMNS.waiting?.descFirst,
             header: tWorkflow("Waiting"),
             accessorFn: (r: ClaimRowDto) => r.daysWaiting ?? 0,
             cell: ({ row }: { row: { original: ClaimRowDto } }) => (
@@ -322,6 +397,7 @@ function ClaimsAdminPage() {
         : [
             {
               id: "state",
+              enableSorting: false,
               header: tWorkflow("Status"),
               accessorFn: (r: ClaimRowDto) => r.status,
               cell: ({ row }: { row: { original: ClaimRowDto } }) => <ClaimStatusPill status={row.original.status} />,
@@ -329,6 +405,7 @@ function ClaimsAdminPage() {
           ]),
     {
       id: "payout",
+      enableSorting: false,
       header: tWorkflow("Payout"),
       accessorFn: (r) => r.paidOn ?? r.approvedOn ?? "",
       cell: ({ row }) => {
@@ -359,7 +436,15 @@ function ClaimsAdminPage() {
     },
   ];
 
-  const total = rows.reduce((s, r) => s + r.totalCents, 0);
+  // Money over the rows on screen: the whole result when it fits one page, else this page's subtotal.
+  const shownCents = pageSubtotal(rows);
+  const subtotal = (count: number, amount: string) =>
+    subtotalScope(count, rows.length) === "all"
+      ? tWorkflow(count === 1 ? "{count} claim · {amount} in total" : "{count} claims · {amount} in total", {
+          count,
+          amount,
+        })
+      : tWorkflow("{count} claims · {amount} on this page", { count, amount });
 
   return (
     <>
@@ -368,8 +453,8 @@ function ClaimsAdminPage() {
         title={isAll ? tWorkflow("All claims") : tWorkflow("Team claims")}
         description={
           list.data ? (
-            <span className="num">
-              {list.data.total} {list.data.total === 1 ? "claim" : "claims"} · {formatMoney(total)}
+            <span className="num" data-testid="claims-count">
+              {subtotal(list.data.total, formatMoney(shownCents))}
             </span>
           ) : (
             tWorkflow("Claims from your team, waiting, approved and paid.")
@@ -443,7 +528,12 @@ function ClaimsAdminPage() {
                 aria-selected={active}
                 onClick={() =>
                   void navigate({
-                    search: (s: AdminSearch) => ({ ...s, status: t.value === "submitted" ? undefined : t.value }),
+                    search: (s: AdminSearch) => ({
+                      ...s,
+                      status: t.value === "submitted" ? undefined : t.value,
+                      page: undefined,
+                      sort: undefined,
+                    }),
                   })
                 }
                 className={cn(
@@ -472,7 +562,9 @@ function ClaimsAdminPage() {
           <Select
             value={search.type ?? "any"}
             onValueChange={(v) =>
-              void navigate({ search: (s: AdminSearch) => ({ ...s, type: v === "any" ? undefined : v }) })
+              void navigate({
+                search: (s: AdminSearch) => ({ ...s, type: v === "any" ? undefined : v, page: undefined }),
+              })
             }
           >
             <SelectTrigger className="sm:w-48" aria-label={tWorkflow("Claim type")}>
@@ -501,11 +593,14 @@ function ClaimsAdminPage() {
             size="sm"
             variant="primary"
             className="ml-auto"
-            disabled={selected.size === 0}
-            onClick={() => setPayOpen(true)}
+            disabled={selectedRows.length === 0}
+            onClick={() => setPay({ rows: selectedRows, sent: false })}
             data-testid="mark-paid"
           >
-            <BadgeCheck aria-hidden /> {tWorkflow("Mark")} {selected.size || ""} paid
+            <BadgeCheck aria-hidden />{" "}
+            {selectedRows.length
+              ? tWorkflow("Mark {count} paid", { count: selectedRows.length })
+              : tWorkflow("Mark paid")}
           </Button>
         </div>
       ) : null}
@@ -520,6 +615,13 @@ function ClaimsAdminPage() {
         data={rows}
         getRowId={(r) => r.id}
         loading={list.isPending}
+        sorting={apiToSorting(sort, sortColumns)}
+        manualSorting
+        onSortingChange={(next) =>
+          void navigate({
+            search: (s: AdminSearch) => ({ ...s, sort: sortingToApi(next, sortColumns), page: undefined }),
+          })
+        }
         onRowActivate={(row) => void navigate({ to: "/claims/$claimId", params: { claimId: row.original.id } })}
         empty={
           search.q || search.type ? (
@@ -538,6 +640,8 @@ function ClaimsAdminPage() {
         }
       />
 
+      <ClaimsPager page={page} total={total} onPage={setPage} />
+
       {canReport ? (
         <SummarySection
           from={from}
@@ -547,9 +651,15 @@ function ClaimsAdminPage() {
       ) : null}
 
       <MarkPaidDialog
-        open={payOpen}
-        onOpenChange={setPayOpen}
-        claims={selectedRows}
+        open={pay !== null}
+        onOpenChange={(open) => {
+          if (!open) setPay(null);
+        }}
+        claims={pay?.rows ?? lastPayRows.current}
+        onSendingChange={(sending) => {
+          setPaySending(sending);
+          if (sending) setPay((p) => (p ? { ...p, sent: true } : p));
+        }}
         onDone={() => {
           setSelected(new Set());
           void qc.invalidateQueries({ queryKey: claimKeys.all });
@@ -570,11 +680,15 @@ function MarkPaidDialog({
   open,
   onOpenChange,
   claims,
+  onSendingChange,
   onDone,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  claims: ClaimRowDto[];
+  /** The claims this payment is for, as they were when the dialog opened. */
+  claims: readonly ClaimRowDto[];
+  /** Tells the page while the payment is on its way, so a changed selection doesn't close the dialog under it. */
+  onSendingChange: (sending: boolean) => void;
   onDone: () => void;
 }) {
   const tWorkflow = useT("workflows");
@@ -586,8 +700,10 @@ function MarkPaidDialog({
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const total = claims.reduce((s, c) => s + c.totalCents, 0);
   const pay = useMutation({
-    mutationFn: () =>
-      api<{ paid: number }>("POST", "/claims/mark-paid", { claimIds: claims.map((c) => c.id), paidOn, reference }),
+    mutationFn: (body: { claimIds: string[]; paidOn: string; reference: string }) =>
+      api<{ paid: number }>("POST", "/claims/mark-paid", body),
+    onMutate: () => onSendingChange(true),
+    onSettled: () => onSendingChange(false),
     onSuccess: (r) => {
       toast.success(
         tWorkflow(r.paid === 1 ? "{count} claim marked paid" : "{count} claims marked paid", { count: r.paid }),
@@ -620,7 +736,7 @@ function MarkPaidDialog({
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            pay.mutate();
+            pay.mutate({ claimIds: claims.map((c) => c.id), paidOn, reference });
           }}
         >
           <FormField label={tWorkflow("Paid on")} error={errors.paidOn} required>
@@ -648,7 +764,11 @@ function MarkPaidDialog({
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               {tWorkflow("Cancel")}
             </Button>
-            <Button type="submit" variant="primary" disabled={pay.isPending || !reference.trim()}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={pay.isPending || !reference.trim() || claims.length === 0}
+            >
               {tWorkflow("Mark paid")}
             </Button>
           </DialogFooter>

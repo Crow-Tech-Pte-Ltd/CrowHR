@@ -26,6 +26,8 @@ SDL is paid by the employer for each employee, never deducted from pay ([CPF: Sk
 - **S$0** for a month with no wages paid or payable;
 - exemptions from SSG's [SDL FAQ](https://file.go.gov.sg/sdl-generic-faq.pdf) (domestic workers, no service in Singapore, approved training, school-holiday students and others) are applied only when recorded.
 
+When a month has more than one run (a regular run and a bonus run, or runs for different employees), the levy is worked out once for the whole month, rounded down to the dollar, and each run is charged what the month's earlier approved runs didn't already cover. Each employee's SDL is taken on everything they were paid in the month across the runs that stand (an adjustment replaces the run it corrects), at 0.25% with the S$2 minimum and S$11.25 maximum, and the employer total is rounded once. A run computed before another run of the month was approved is recomputed only when its own SDL charge would now be different, or when the other run paid the same employee (their CPF, SHG and CDAC for the month depend on it, even if the SDL charge stays the same); otherwise it is submitted and approved as usual. Either way the levy charged across the month's runs equals working the month out in one go.
+
 SDL is included in the CPF EZPay file under payment code 11.
 
 ## Foreign worker levy estimate

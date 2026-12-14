@@ -13,7 +13,7 @@ export interface IntervalSchedulerOptions {
   tick?: (deps: AppDeps, now: Date) => Promise<TickReport>;
   /** Host-only jobs run on the same beat after the core sweep (e.g. the nightly backup check). */
   jobs?: readonly { name: string; run: () => Promise<unknown> }[];
-  /** True while maintenance (a restore) is running: beats are skipped. */
+  /** True while maintenance (a restore) is running: beats are skipped; `drain()` waits out the one in flight. */
   isPaused?: () => boolean;
   timers?: {
     setInterval: (fn: () => void, ms: number) => unknown;
@@ -21,7 +21,9 @@ export interface IntervalSchedulerOptions {
   };
 }
 
-export function createIntervalScheduler(options: IntervalSchedulerOptions): Scheduler & { readonly ticks: number } {
+export function createIntervalScheduler(
+  options: IntervalSchedulerOptions,
+): Scheduler & { readonly ticks: number; drain(): Promise<void> } {
   const { deps } = options;
   const intervalMs = options.intervalMs ?? 60_000;
   const run = options.tick ?? coreTick;
@@ -75,6 +77,14 @@ export function createIntervalScheduler(options: IntervalSchedulerOptions): Sche
       if (handle) timers.clearInterval(handle);
       handle = null;
       await inFlight;
+    },
+    /**
+     * Resolves when no sweep is running. With `isPaused` true no new beat starts, so after this
+     * the scheduler does nothing until the pause ends (a restore waits for it before it
+     * replaces the database).
+     */
+    async drain() {
+      while (inFlight) await inFlight;
     },
   };
 }

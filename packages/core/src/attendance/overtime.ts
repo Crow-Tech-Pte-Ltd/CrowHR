@@ -9,14 +9,14 @@ import { type OvertimeClaim, overtimeClaims } from "../db/schema/attendance.ts";
 import { compensationRecords, employees } from "../db/schema/employees.ts";
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
-import { isIsoDate } from "../employees/dates.ts";
+import { displayDate, isIsoDate } from "../employees/dates.ts";
 import { findAsAt } from "../employees/effective.ts";
 import { displayName } from "../employees/records.ts";
 import { isUniqueViolation } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
-import { employmentNear, loadEmployeeTime, scheduleOn } from "../leave/calendar.ts";
+import { employmentOn, loadEmployeeTime, scheduleOn } from "../leave/calendar.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
-import { approvedCovering, overtimeLockedError } from "./locks.ts";
+import { approvedCovering, canonicalId, lockEmployeeAttendance, overtimeLockedError } from "./locks.ts";
 import { timesheets } from "./timesheet.ts";
 
 /**
@@ -89,14 +89,17 @@ export async function toClaimViews(db: Db, orgId: string, rows: OvertimeClaim[])
 /** Covered by Employment Act Part 4 on `date` (statutory OT), from basic pay and the employment record. */
 export async function part4On(db: Db, orgId: string, employeeId: string, date: string): Promise<boolean> {
   const t = await loadEmployeeTime(db, orgId, employeeId);
-  const emp = employmentNear(t, date);
+  // The record in force that day, not the nearest one (which would stand in a later or an earlier
+  // employment for it): without one Part 4 can't be established and the overtime is contractual.
+  const emp = employmentOn(t, date);
   if (!emp?.eaCovered) return false;
   const rows = await db
     .select()
     .from(compensationRecords)
     .where(orgScope(db, orgId).where(compensationRecords, eq(compensationRecords.employeeId, employeeId)))
     .orderBy(asc(compensationRecords.effectiveFrom));
-  const comp = findAsAt(rows, date) ?? rows.at(-1);
+  // Likewise pay: a later or an earlier record says nothing about the day.
+  const comp = findAsAt(rows, date);
   if (!comp) return false;
   let monthly = comp.amountCents;
   if (comp.payBasis === "hourly") {
@@ -151,14 +154,42 @@ const hm = (minutes: number) => {
 
 export { hm as minutesText };
 
+/**
+ * The overtime the timesheet supports on one day, as it stands now. The one daily calculation
+ * behind claiming, the approver's summary and the decision itself, so a correction after the claim
+ * is seen by all three. `settings` are the organisation's attendance settings.
+ */
+export async function dayOvertime(
+  db: Db,
+  deps: Pick<AppDeps, "clock">,
+  orgId: string,
+  employeeId: string,
+  date: string,
+) {
+  const sheet = await timesheets(db, orgId, [employeeId], date, date, singaporeDate(deps.clock.now()));
+  return { minutes: sheet.days.get(employeeId)?.[0]?.otMinutes ?? 0, settings: sheet.settings };
+}
+
+/** What the approver is told when the claim is more than the timesheet now supports. */
+export function excessClaimMessage(
+  claim: Pick<OvertimeClaim, "claimedMinutes" | "workDate">,
+  supported: number,
+): string {
+  const day = displayDate(claim.workDate);
+  const claimed = hm(claim.claimedMinutes);
+  return supported === 0
+    ? `The timesheet now shows no overtime on ${day}, so the ${claimed} claimed can't be approved. Reject it with a comment: the employee can claim again if the day is corrected back.`
+    : `The timesheet now supports only ${hm(supported)} of overtime on ${day}, less than the ${claimed} claimed, so it can't be approved. Reject it with a comment: the employee can then claim up to ${hm(supported)}.`;
+}
+
 export async function createClaim(
   deps: AppDeps,
   actor: OvertimeActor,
   grant: Grant,
   input: z.output<typeof claimInput>,
 ): Promise<{ claim: OvertimeClaim; warnings: string[] }> {
-  const employeeId = input.employeeId ?? actor.employeeId;
-  if (!employeeId) {
+  const given = input.employeeId ?? actor.employeeId;
+  if (!given) {
     throw new AppError(
       "validation_failed",
       "Your sign-in isn't linked to an employee record, so choose the employee.",
@@ -167,6 +198,8 @@ export async function createClaim(
       },
     );
   }
+  // Canonical spelling before the scope check, the self comparison and the lock (see `canonicalId`).
+  const employeeId = canonicalId(given);
   await grant.assertEmployee(employeeId, "employee");
   const today = singaporeDate(deps.clock.now());
   if (input.date > today) {
@@ -174,25 +207,26 @@ export async function createClaim(
       issues: [{ path: "date", message: "Pick today or an earlier date." }],
     });
   }
-  const sheet = await timesheets(deps.db, actor.orgId, [employeeId], input.date, input.date, today);
-  if (sheet.settings.timesheetApproval) {
-    const locked = await approvedCovering(deps.db, actor.orgId, employeeId, input.date);
-    if (locked) throw overtimeLockedError(locked);
-  }
-  const day = sheet.days.get(employeeId)?.[0];
-  const computed = day?.otMinutes ?? 0;
-  if (input.minutes > computed) {
-    throw new AppError(
-      "validation_failed",
-      computed === 0
-        ? "Your timesheet shows no overtime on that day. Ask your manager to correct the punches first."
-        : `At most ${hm(computed)} (${computed} minutes) of overtime can be claimed for that day, from the timesheet.`,
-      { issues: [{ path: "minutes", message: `Claim ${computed} minutes or fewer.` }], computedMinutes: computed },
-    );
-  }
-  const statutory = await part4On(deps.db, actor.orgId, employeeId, input.date);
   try {
     return await deps.db.transaction(async (tx) => {
+      // The timesheet is read under the employee's attendance lock: a punch or correction in flight
+      // for the day has finished, and none starts, until this claim is in.
+      await lockEmployeeAttendance(tx, actor.orgId, employeeId);
+      const { minutes: computed, settings } = await dayOvertime(tx, deps, actor.orgId, employeeId, input.date);
+      if (settings.timesheetApproval) {
+        const locked = await approvedCovering(tx, actor.orgId, employeeId, input.date);
+        if (locked) throw overtimeLockedError(locked);
+      }
+      if (input.minutes > computed) {
+        throw new AppError(
+          "validation_failed",
+          computed === 0
+            ? "Your timesheet shows no overtime on that day. Ask your manager to correct the punches first."
+            : `At most ${hm(computed)} (${computed} minutes) of overtime can be claimed for that day, from the timesheet.`,
+          { issues: [{ path: "minutes", message: `Claim ${computed} minutes or fewer.` }], computedMinutes: computed },
+        );
+      }
+      const statutory = await part4On(tx, actor.orgId, employeeId, input.date);
       const id = deps.ids.newId();
       const before = await monthMinutes(tx, actor.orgId, employeeId, input.date);
       const [row] = await tx
@@ -237,7 +271,7 @@ export async function createClaim(
       const warnings = monthWarnings(input.date, before + input.minutes);
       if (!statutory) {
         warnings.push(
-          "Not covered by Part 4 of the Employment Act on this date, so overtime pay is contractual (company policy).",
+          "Part 4 of the Employment Act doesn't cover this date, or no pay or employment record covers it, so overtime pay is contractual (company policy).",
         );
       }
       return { claim: updated ?? row, warnings };
@@ -264,8 +298,14 @@ export async function memberOf(db: Db, orgId: string, employeeId: string): Promi
   return rows[0]?.id ?? null;
 }
 
-export async function loadClaim(db: Db, orgId: string, id: string): Promise<OvertimeClaim> {
-  const row = await orgScope(db, orgId).findById(overtimeClaims, id);
+export async function loadClaim(
+  db: Db,
+  orgId: string,
+  id: string,
+  opts: { lock?: boolean } = {},
+): Promise<OvertimeClaim> {
+  const query = db.select().from(overtimeClaims).where(orgScope(db, orgId).whereId(overtimeClaims, id));
+  const [row] = opts.lock ? await query.for("update") : await query;
   if (!row) throw new AppError("not_found", "That overtime claim doesn't exist or you can't see it.");
   return row;
 }

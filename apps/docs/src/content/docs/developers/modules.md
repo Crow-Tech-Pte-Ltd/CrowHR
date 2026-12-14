@@ -80,6 +80,6 @@ Routes live in `apps/web/src/routes/_app/<module>.tsx` inside the shell, built f
 
 ## Tests every module adds
 
-- **Cross-organisation**: automatic. `access/cross-org.test.ts` calls every non-public route with a path parameter using another organisation's IDs and expects 404. Seed one row of each of your tables for organisation B there.
+- **Cross-organisation**: automatic. `access/cross-org.test.ts` calls every non-public route with a path parameter using another organisation's IDs and expects 404. A route counts as checked only when a request that passes its own parameter schema reached its handler (not a query/body 400, and not a path that Hono routes to another handler), and a route with a parent and a child ID in its path also needs a real parent/child pair of organisation B in the test's `relatedIdsOfB`, so one whose parameters no foreign ID can satisfy is reported as untestable (give it `crossOrgExempt` with a reason if its path holds no record ID). Seed one row of each of your tables for organisation B there.
 - **Permission matrix**: adding a key to `MATRIX` adds it to `access/matrix.http.test.ts` automatically, for every role, in and out of scope. Changing a cell is a spec change. The [docs table](/docs/roles-and-permissions/) updates on the next docs build.
 - Use `seedOrg`, `seedMember`, `clientAs` and `movableClock` from `@crowhr/core/testing`.

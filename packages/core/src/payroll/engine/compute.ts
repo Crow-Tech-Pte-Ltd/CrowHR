@@ -177,11 +177,42 @@ export function computeEmployeePay(input: PayInput): PayResult {
     }
     let pay = item.amountCents;
     if (pay === null) {
-      if (monthlyBasicAtEnd === null) {
+      // Overtime fed from attendance carries the facts of the day it was worked (it is often paid in a
+      // later period, after a pay or role change); manual items use those at the end of the period.
+      const day = item.overtimeBasis;
+      const monthlyBasic = day ? day.monthlyBasicCents : monthlyBasicAtEnd;
+      if (day?.payBasis === null) {
+        // First of all: with no pay or employment record for the day nothing about it is known, not
+        // even whether Part 4 applied (a claim made then is filed as contractual only because it
+        // couldn't be shown to be statutory), so asking for the amount is the one honest answer.
         issues.push({
           code: "OT_AMOUNT_REQUIRED",
           severity: "blocking",
-          message: `Overtime "${item.label}": enter the overtime amount on the item (statutory OT is computed only for monthly-rated staff).`,
+          message: `Overtime "${item.label}": enter the overtime amount on the item (no pay or employment record covers ${dateLabel(day.workDate)}, so the pay that day isn't known).`,
+          source: null,
+          ref: { itemId: item.id },
+        });
+        continue;
+      }
+      if (day ? day.statutory === false || !day.eaCovered : employee.eaCovered === false) {
+        const when = day ? ` (worked ${dateLabel(day.workDate)})` : "";
+        issues.push({
+          code: "OT_NOT_STATUTORY",
+          severity: "blocking",
+          message: `Overtime "${item.label}"${when}: the employee ${day ? "was not" : "is not"} covered by Part 4 of the Employment Act${day ? " that day" : ""}, so there is no statutory OT rate. Enter the contractual OT amount on the item.`,
+          source: resolveRules(day?.workDate ?? run.periodEnd).employmentAct.part4.source,
+          ref: { itemId: item.id },
+        });
+        continue;
+      }
+      if (monthlyBasic === null) {
+        const why = day
+          ? `statutory OT is computed only for monthly-rated staff, and basic pay was hourly on ${dateLabel(day.workDate)}`
+          : "statutory OT is computed only for monthly-rated staff";
+        issues.push({
+          code: "OT_AMOUNT_REQUIRED",
+          severity: "blocking",
+          message: `Overtime "${item.label}": enter the overtime amount on the item (${why}).`,
           source: null,
           ref: { itemId: item.id },
         });
@@ -189,26 +220,33 @@ export function computeEmployeePay(input: PayInput): PayResult {
       }
       try {
         const ot = computeOvertimePay({
-          date: item.periodEnd ?? run.periodEnd,
-          monthlyBasicCents: monthlyBasicAtEnd,
-          isWorkman: employee.isWorkman,
-          isManagerOrExecutive: employee.isManagerOrExecutive ?? false,
+          date: day?.workDate ?? item.periodEnd ?? run.periodEnd,
+          monthlyBasicCents: monthlyBasic,
+          isWorkman: day?.isWorkman ?? employee.isWorkman,
+          isManagerOrExecutive: day?.isManagerOrExecutive ?? employee.isManagerOrExecutive ?? false,
           overtimeMinutes: minutes,
         });
+        if (day) {
+          working.push({
+            section: "overtime",
+            code: "OT_DAY_BASIS",
+            text: `${item.label}: priced on the day it was worked, ${dateLabel(day.workDate)} (basic ${sgd(monthlyBasic)} a month that day), not on the pay at the end of this period.`,
+          });
+        }
         working.push(...mapSteps("overtime", ot.working));
         for (const i of ot.issues) issues.push({ ...i, source: i.source ?? null });
         if (!ot.eligible) {
           issues.push({
             code: "OT_NOT_STATUTORY",
             severity: "blocking",
-            message: `Overtime "${item.label}": the employee is not covered by Part 4 of the Employment Act, so there is no statutory OT rate. Enter the contractual OT amount on the item.`,
+            message: `Overtime "${item.label}": the employee is not covered by Part 4 of the Employment Act${day ? ` on ${dateLabel(day.workDate)}` : ""}, so there is no statutory OT rate. Enter the contractual OT amount on the item.`,
             source: resolveRules(run.periodEnd).employmentAct.part4.source,
             ref: { itemId: item.id },
           });
           continue;
         }
         pay = ot.payCents;
-        const rule = resolveRules(run.periodEnd).employmentAct.overtime;
+        const rule = resolveRules(day?.workDate ?? run.periodEnd).employmentAct.overtime;
         rules.push({
           family: "EA overtime",
           id: "1.5 × hourly basic",

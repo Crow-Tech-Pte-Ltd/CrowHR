@@ -97,4 +97,23 @@ describe("timesheet corrections", () => {
     });
     expect(future.status).toBe(400);
   });
+
+  it("treats an employee ID typed in capitals as the same employee: no self-correction, and a manager's own report still works", async () => {
+    const body = (employeeId: string) => ({
+      employeeId,
+      kind: "in",
+      time: "2026-11-12T09:00:00+08:00",
+      reason: "Missed punch",
+    });
+    const hr = await w.as("hr");
+    const own = await hr.post("/api/v1/attendance/corrections", body(w.emp.hr.toUpperCase()));
+    expect(own.status, await own.clone().text()).toBe(403);
+    expect(((await own.json()) as { error: { code: string } }).error.code).toBe("self_change_requires_approval");
+    const manager = await w.as("manager");
+    const report = await manager.post("/api/v1/attendance/corrections", body(w.emp.staff.toUpperCase()));
+    expect(report.status, await report.clone().text()).toBe(201);
+    expect(((await report.json()) as { employeeId: string }).employeeId).toBe(w.emp.staff);
+    const stranger = await manager.post("/api/v1/attendance/corrections", body(w.emp.other.toUpperCase()));
+    expect(stranger.status).toBe(404);
+  });
 });

@@ -103,8 +103,15 @@ export interface ApprovedOvertime {
   sourceId: string;
   employeeId: string;
   minutes: number;
+  /** The day worked (periodEnd): the Part 4 rules and the pay are taken as they were on it. */
   periodStart: string;
   periodEnd: string;
+  /**
+   * Part 4 coverage of that day as classified when the claim was made and approved: `false` is
+   * contractual overtime, which payroll never prices by the statutory formula. Absent when the
+   * feed doesn't classify; payroll then decides from the employee's pay and role on that day.
+   */
+  statutory?: boolean;
 }
 
 export interface OvertimeSource {

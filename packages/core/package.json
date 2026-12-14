@@ -11,6 +11,7 @@
     "./singpass": "./src/auth/oidc/singpass.ts",
     "./seed": "./src/testing/seed-api.ts",
     "./testing": "./testing/index.ts",
+    "./testing/payroll": "./testing/payroll-http.ts",
     "./migrations-folder": "./testing/migrations-folder.ts"
   },
   "scripts": {

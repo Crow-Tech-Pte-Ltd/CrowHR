@@ -25,6 +25,7 @@ the change that fixes it.
   resends. Security notices (new browser or device, password and two-step changes, blocked
   attempts) go through the outbox. A member's first sign-in is never reported, and clearing cookies
   makes the next sign-in look like a new browser.
+- **A notification email can arrive twice in two rare cases.** SMTP has no way to record "accepted" and "marked sent" together, and a send that is still in flight when its 10-minute lease ends looks the same as a crashed one. If the server process dies after the mail server accepted a message but before Crow HR marked it sent, or a connection stalls for more than 10 minutes and then completes, the email is sent again by the next sweep; the late sender never changes the record. Slow batches and two replicas sweeping at once do not cause duplicates, and one sweep sends for at most 45 seconds (500 emails) per tick, leaving the rest for the next one.
 - **Common passwords** are a curated list of a few hundred entries plus patterns, not a breach corpus.
 - **Sign-in email changes need SMTP**: a member changes their own address from a link sent to the new
   one (24 hours). Without SMTP the new address can't be verified, so the change isn't offered rather
@@ -122,6 +123,11 @@ the change that fixes it.
 - **FWL** is an estimate from the organisation's sector, tier and skill; MOM's bill is authoritative.
 - **Adjustments don't recompute later months**: reopening a month after later months are final warns,
   and CPF's year-end AW recomputation absorbs the difference.
+- **Only the same month is held consistent at approval**: submitting, approving and returning a run to
+  draft take a per-organisation, per-month lock, and approval re-checks the month's other runs (CPF
+  for the same employees and the employer-wide SDL). A later month that is waiting for approval when an
+  earlier month is approved still keeps its old CPF year-to-date figures; Crow HR warns
+  (`EARLIER_MONTH_NOT_FINALISED`) but doesn't refuse, so approve months in order.
 - **Tax classification**: non-cash benefits, employer-borne tax and the CPF treatment of a taxable
   allowance remain the employer's call.
 - **PDF scripts**: Latin, Chinese and Tamil are embedded; other characters print as `?` with a
@@ -175,6 +181,20 @@ the change that fixes it.
 ## Attendance
 
 - **Part 4 overtime** is never applied to staff flagged as managers or executives.
+- **Overtime approval checks the timesheet when it is decided**, not afterwards: a claim the timesheet no
+  longer supports can't be approved, but a punch corrected *after* a claim was approved doesn't change
+  or withdraw the approved claim. Making a claim, approving one, and every punch, correction or void
+  for the same employee take turns (one lock per employee, not per day, since which day a punch
+  belongs to is only known after reading the earlier punches), so none of them reads a timesheet
+  another is part-way through changing.
+- **Overtime is priced on the day it was worked** (pay, manager or executive status, workman, Employment
+  Act coverage), taken from the effective-dated records when the run is computed: for approved overtime
+  from attendance, and for overtime typed in on the run with its dates (on the last date). Typed-in
+  overtime without dates is the run's own period and uses the pay at its end. If no pay or employment
+  record covers the day, nothing is priced automatically and the run asks for an amount (a claim made
+  then is filed contractual, but payroll doesn't read that as "not covered": it asks for the amount). If those
+  records are corrected later, recompute the run; the claim's statutory or contractual mark is not
+  re-derived.
 - **Overnight work** is split at 04:00: a clock-out before 04:00 closes the previous day's shift. A
   clock-in after midnight (back from a break) starts the next day.
 - **Without a published roster** there's no start time, so lateness and early out aren't computed for
@@ -262,6 +282,35 @@ How the rules were checked is in `packages/sg-rules/VERIFICATION.md`.
 - **Scheduled backups** try once a day; a failed attempt is retried the next day.
 - **Restore** restarts the app by signalling the container's main process; outside Docker it asks you
   to restart instead.
+- **Restore coordinates through PostgreSQL advisory locks.** Every app process holds a shared lock
+  on its database connection while it serves; the restore needs the same lock exclusively, so it
+  waits until each process has refused new requests, finished its requests and sweep, and let go (a
+  process that dies lets go by itself, and no clocks or files are involved). An app process that has
+  stepped aside for a restore exits afterwards and relies on the container's restart policy (the
+  shipped compose file has one) to start again with the restored key and data. A restore run in a
+  separate container (`docker compose run`) cannot restart the running app container itself, but the
+  app steps aside and restarts as described. Apps that use a different database cannot be seen, and a
+  restore that cannot get the lock in two minutes stops without changing anything. An app process
+  whose lock connection dies stops at once (process exit, mid-request if need be, which rolls back what
+  it was writing) instead of finishing its work without the lock; a restore whose own lock connection
+  dies, or that finds a marker it did not write, stops without writing to the marker. The lock is
+  checked just before each marker change, not atomically with it, so a connection that dies in the
+  few milliseconds between the check and the write is not caught. A database step
+  that fails with a rollback the tools confirm (`psql` exit code 3, an unreadable dump) is treated as
+  having changed nothing; any other failure (a connection lost around the commit, a killed process) is
+  treated as unknown, keeps every saved copy, and `--resume` replaces the database again from the saved
+  copy. Starting a restore over an unfinished one with `--force` keeps the earlier journal until the new
+  restore has replaced the database. The restore flushes the staged files, the directories that hold
+  them and the journal to disk before relying on them. A real I/O error while flushing stops the restore;
+  only "this filesystem cannot flush directories" (EINVAL, ENOTSUP, EOPNOTSUPP, and Windows) is ignored.
+  It does not defend against a disk that lies about flushing.
+  Real-PostgreSQL tests (`apps/server/src/backup/restore-concurrency.test.ts`, run in CI against
+  PostgreSQL 17 and locally with `CROWHR_TEST_POSTGRES_URL`) cover the lock modes, an app that never
+  lets go, a killed lock connection (restore and app), start-up failures, which `psql` outcomes count as
+  "unchanged", an interrupted restore resumed with the real `pg_dump`/`pg_restore`, an uncertain commit,
+  a setup that finishes during the wait, and two real app processes stepping aside. Crash-after-every-phase
+  cases run on PGlite with a stand-in for `pg_restore`; a SIGKILL of a real restore process in each
+  phase is not exercised.
 - **Dependency audit** (`bun audit`, 22 Nov 2026): nothing shipped has a known advisory. One moderate
   advisory remains in a development-only tool that isn't in the image: drizzle-kit (migration
   generator) pulls esbuild 0.18 through `@esbuild-kit/core-utils`

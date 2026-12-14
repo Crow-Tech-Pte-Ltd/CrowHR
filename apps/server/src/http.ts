@@ -8,6 +8,7 @@ import { routePath } from "hono/route";
 import { secureHeaders } from "hono/secure-headers";
 import { serveAssistant } from "./assistant-transport.ts";
 import { type MaintenanceInfo, maintenanceMessage } from "./backup/maintenance.ts";
+import type { ActivityTracker } from "./backup/maintenance-agent.ts";
 import { SINGPASS_LOGO_PATH, singpassLogoHandler } from "./branding.ts";
 import { type BrowserMonitoring, connectSrc, injectMonitoringMeta } from "./monitoring/browser.ts";
 import { type SetupGate, setupGateMiddleware } from "./setup/gate.ts";
@@ -25,6 +26,12 @@ export interface ServerAppOptions {
   setupGate?: SetupGate;
   /** Maintenance flag (restore in progress): everything answers 503. */
   maintenance?: () => MaintenanceInfo | null;
+  /**
+   * Counts the requests being served, so a restore can wait for them. A request is counted
+   * before the maintenance flag is read, which means every request the flag lets through is
+   * visible to the tracker.
+   */
+  tracker?: ActivityTracker;
   /** Extra API modules mounted under /api/v1 (the e2e server adds a test-only request type). */
   modules?: readonly ApiModule[];
   /** `<DATA_DIR>/branding`: the deployer-supplied official Singpass logo is served from here. */
@@ -41,18 +48,33 @@ export function plainPage(title: string, message: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="10"><title>${esc(title)} · Crow HR</title><style>body{font:16px/1.5 system-ui,sans-serif;background:#fafaf7;color:#111;margin:0;display:grid;place-items:center;min-height:100vh}main{max-width:32rem;padding:2rem;border:1px solid #1112}h1{font:600 1rem ui-monospace,monospace;letter-spacing:.05em;text-transform:uppercase}</style></head><body><main><h1>${esc(title)}</h1><p>${esc(message)}</p></main></body></html>`;
 }
 
-function maintenanceGuard(probe: () => MaintenanceInfo | null) {
+function maintenanceResponse(c: Context, info: MaintenanceInfo) {
+  const message = maintenanceMessage(info);
+  c.header("retry-after", "10");
+  c.header("cache-control", "no-store");
+  if (c.req.path === "/api/health") return c.json({ status: "maintenance", version: VERSION, message }, 503);
+  if (c.req.path.startsWith("/api/")) {
+    return c.json({ error: { code: "service_unavailable", message, requestId: "maintenance" } }, 503);
+  }
+  return c.html(plainPage("Maintenance", message), 503);
+}
+
+/**
+ * Refuses everything while the maintenance marker exists (it is read on every request, so the
+ * very next request after a restore starts is refused) and counts the requests it lets through.
+ * Count first, then look at the marker: a request that gets past the marker was already counted
+ * when the restore began waiting for the count to reach zero.
+ */
+export function createMaintenanceGuard(probe: () => MaintenanceInfo | null, tracker?: ActivityTracker) {
   return createMiddleware(async (c, next) => {
-    const info = probe();
-    if (!info) return next();
-    const message = maintenanceMessage(info);
-    c.header("retry-after", "10");
-    c.header("cache-control", "no-store");
-    if (c.req.path === "/api/health") return c.json({ status: "maintenance", version: VERSION, message }, 503);
-    if (c.req.path.startsWith("/api/")) {
-      return c.json({ error: { code: "service_unavailable", message, requestId: "maintenance" } }, 503);
+    const leave = tracker?.enter();
+    try {
+      const info = probe();
+      if (info) return maintenanceResponse(c, info);
+      return await next();
+    } finally {
+      leave?.();
     }
-    return c.html(plainPage("Maintenance", message), 503);
   });
 }
 
@@ -98,7 +120,7 @@ export function createServerApp(deps: AppDeps, options: ServerAppOptions) {
       onApiRoute(c.req.method, routePath(c));
     });
   }
-  if (options.maintenance) app.use("*", maintenanceGuard(options.maintenance));
+  if (options.maintenance) app.use("*", createMaintenanceGuard(options.maintenance, options.tracker));
   if (options.setupGate) app.use("*", setupGateMiddleware(options.setupGate));
   app.route("/", createApp(deps, { modules: options.modules ?? [], assistantTransport: serveAssistant }));
   if (options.brandingDir) app.get(SINGPASS_LOGO_PATH, singpassLogoHandler(options.brandingDir));
@@ -153,5 +175,16 @@ export function createStartingApp() {
   app.all("*", (c) =>
     c.html(plainPage("Starting", "Crow HR is starting (applying database updates). This page reloads by itself."), 503),
   );
+  return app;
+}
+
+/**
+ * Served while the app stays offline on purpose: a restore is running, or one stopped part-way
+ * and waits for `crowhr restore --resume`. `current` is read on every request so the page
+ * follows the marker.
+ */
+export function createMaintenanceApp(current: () => MaintenanceInfo) {
+  const app = new Hono();
+  app.all("*", (c) => maintenanceResponse(c, current()));
   return app;
 }

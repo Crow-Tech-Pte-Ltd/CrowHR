@@ -16,6 +16,7 @@ describe("attendanceOvertimeSource", () => {
       status: OvertimeClaimStatus,
       minutes: number,
       approved: number | null,
+      statutory = true,
     ) => {
       ids[key] = w.deps.ids.newId();
       await w.deps.db.insert(overtimeClaims).values({
@@ -26,7 +27,7 @@ describe("attendanceOvertimeSource", () => {
         computedMinutes: minutes,
         claimedMinutes: minutes,
         approvedMinutes: approved,
-        statutory: true,
+        statutory,
         status,
         createdByMembershipId: w.m.staff.membershipId,
       });
@@ -36,7 +37,7 @@ describe("attendanceOvertimeSource", () => {
     await add("staffDec", w.emp.staff, "2026-12-01", "approved", 60, 60);
     await add("pending", w.emp.newbie, "2026-11-13", "pending", 60, null);
     await add("rejected", w.emp.newbie, "2026-11-14", "rejected", 60, null);
-    await add("otherOct", w.emp.other, "2026-10-31", "approved", 30, 30);
+    await add("otherOct", w.emp.other, "2026-10-31", "approved", 30, 30, false);
   });
   afterAll(() => w.close());
 
@@ -50,6 +51,7 @@ describe("attendanceOvertimeSource", () => {
         minutes: 90,
         periodStart: "2026-11-12",
         periodEnd: "2026-11-12",
+        statutory: true,
       },
       {
         sourceId: ids.staffNovEnd,
@@ -57,12 +59,35 @@ describe("attendanceOvertimeSource", () => {
         minutes: 45,
         periodStart: "2026-11-30",
         periodEnd: "2026-11-30",
+        statutory: true,
       },
     ]);
     // Same input, same output (idempotent import).
     expect(await source.listApproved(w.orgId, "2026-11-01", "2026-11-30")).toEqual(nov);
     expect((await source.listApproved(w.orgId, "2026-10-31", "2026-10-31")).map((o) => o.sourceId)).toEqual([
       ids.otherOct,
+    ]);
+  });
+
+  it("carries the Part 4 classification the claim was approved under, so contractual stays contractual", async () => {
+    const source = attendanceOvertimeSource(w.deps);
+    const [oct] = await source.listApproved(w.orgId, "2026-10-31", "2026-10-31");
+    expect(oct).toMatchObject({ sourceId: ids.otherOct, statutory: false });
+  });
+
+  it("the HTTP feed keeps its documented shape: the classification is for payroll, not the API", async () => {
+    const res = await (await w.as("payroll")).get(
+      "/api/v1/attendance/payroll-overtime?periodStart=2026-10-31&periodEnd=2026-10-31",
+    );
+    const { items } = (await res.json()) as { items: Record<string, unknown>[] };
+    expect(items).toEqual([
+      {
+        sourceId: ids.otherOct,
+        employeeId: w.emp.other,
+        minutes: 30,
+        periodStart: "2026-10-31",
+        periodEnd: "2026-10-31",
+      },
     ]);
   });
 

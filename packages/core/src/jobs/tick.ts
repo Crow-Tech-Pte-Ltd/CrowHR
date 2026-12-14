@@ -15,8 +15,9 @@ import { sweepReminders } from "../workflows/reminders.ts";
 /**
  * The host-driven sweep (spec "Scheduled sweep"; design decision 6). Idempotent: run it as often
  * as you like. Every sweep claims its rows with a row lock (`FOR UPDATE SKIP LOCKED`, the outbox
- * with a lease) or de-duplicates with a unique key, so two replicas ticking at once never
- * double-process, and the first tick after downtime catches up on everything that fell due.
+ * one email at a time with a lease that only its owner can settle) or de-duplicates with a unique
+ * key, so two replicas ticking at once never double-process, and the first tick after downtime
+ * catches up on everything that fell due.
  *
  * Core has no timers: `apps/server` calls this every 60 s and on start; the browser demo on an
  * interval; tests call it with an injected time.
@@ -34,7 +35,9 @@ export interface TickReport {
   errors: string[];
 }
 
-export async function tick(deps: AppDeps, now: Date = deps.clock.now()): Promise<TickReport> {
+export async function tick(deps: AppDeps, explicitNow?: Date): Promise<TickReport> {
+  const clockAtEntry = deps.clock.now();
+  const now = explicitNow ?? clockAtEntry;
   const report: TickReport = {
     at: now.toISOString(),
     escalations: 0,
@@ -89,7 +92,11 @@ export async function tick(deps: AppDeps, now: Date = deps.clock.now()): Promise
     });
   }
   await run("outbox", async () => {
-    report.emails = await sweepOutbox(pinned, now);
+    // Not pinned: sending takes real time, and the sweep needs the running clock for its leases,
+    // `sent_at` and retry times. An explicit `now` is an offset from the moment the tick began, so
+    // the time earlier sweeps of this tick used up is not lost.
+    const running = () => new Date(now.getTime() + Math.max(0, deps.clock.now().getTime() - clockAtEntry.getTime()));
+    report.emails = await sweepOutbox(deps, now, { at: running });
   });
   await run("retention", async () => {
     report.notificationsDeleted = await sweepNotificationRetention(pinned, now);

@@ -1,5 +1,5 @@
-import { computeSdlTotal, publicHolidays } from "@crowhr/sg-rules";
-import { and, desc, eq, inArray, isNull, ne, type SQL } from "drizzle-orm";
+import { computeSdl, computeSdlTotal, publicHolidays } from "@crowhr/sg-rules";
+import { and, desc, eq, gte, inArray, isNull, like, ne, type SQL, sql } from "drizzle-orm";
 import { orgScope } from "../access/org-scope.ts";
 import { type AuditContext, recordAudit } from "../audit/audit.ts";
 import { memberships } from "../db/schema/access.ts";
@@ -39,6 +39,7 @@ import {
 } from "./engine/types.ts";
 import { reserveFeeds, unavailableFeeds } from "./feed-reservations.ts";
 import { appendHolidayPay } from "./holiday-pay.ts";
+import { lockPayrollMonth } from "./month-lock.ts";
 import { changedPayees, changedPayeesMessage, liveAccounts, toPayee } from "./payees.ts";
 import { missingPayslipItems } from "./payslip.ts";
 import { type ApprovalDecision, payrollPorts } from "./ports.ts";
@@ -951,47 +952,115 @@ async function totalsFor(db: Db, run: PayrollRun, computed: Computed[], runIssue
     t.blocking += r.issues.filter((i) => i.severity === "blocking").length;
     t.warnings += r.issues.filter((i) => i.severity === "warning").length;
   }
-  // SDL: employer total for the month, rounded once (sg-rules computeSdlTotal), less what earlier runs charged.
-  const others = await db
-    .select({ id: payrollRuns.id, totals: payrollRuns.totals, superseded: payrollRuns.supersededByRunId })
+  const sdl = await monthSdl(
+    db,
+    run,
+    computed.map((c) => ({ employeeId: c.input.employee.id, wagesCents: c.result.totals.totalWagesCents })),
+  );
+  t.sdlMonthCents = sdl.sdlMonthCents;
+  t.sdlChargedCents = sdl.sdlChargedCents;
+  t.employerCostCents = t.cpfEmployerCents + (t.cpfEmployeeShareAbsorbedCents ?? 0) + t.sdlChargedCents + t.fwlCents;
+  return t;
+}
+
+/** The approved and paid runs of one month with each payslip's wages: what the month's SDL is rebuilt from. */
+interface MonthRuns {
+  runs: { id: string; totals: RunTotals | null; supersededByRunId: string | null }[];
+  slips: { employeeId: string; runId: string; wagesCents: number; countsRun: boolean }[];
+}
+
+/**
+ * One batched read of the month: its approved and paid runs (superseded originals included) and
+ * their payslips' own wages (`totals.totalWagesCents`, what the engine adds up for SDL). With
+ * `countsRunId`, each payslip also says whether it counted that run among the month's earlier runs
+ * (`monthBefore.runIds`).
+ */
+async function loadMonthRuns(db: Db, orgId: string, month: string, countsRunId?: string): Promise<MonthRuns> {
+  const runs = await db
+    .select({ id: payrollRuns.id, totals: payrollRuns.totals, supersededByRunId: payrollRuns.supersededByRunId })
     .from(payrollRuns)
     .where(
       and(
-        eq(payrollRuns.orgId, run.orgId),
-        eq(payrollRuns.month, run.month),
+        eq(payrollRuns.orgId, orgId),
+        eq(payrollRuns.month, month),
         inArray(payrollRuns.status, ["approved", "paid"]),
-        ne(payrollRuns.id, run.id),
       ),
     );
-  const inThisRun = new Set(computed.map((c) => c.input.employee.id));
-  const chain = new Set(await replacedChain(db, run.orgId, run));
-  const latestUnits = new Map<string, number>();
-  if (others.length > 0) {
-    const slips = await db
-      .select({ employeeId: payrollPayslips.employeeId, runId: payrollPayslips.runId, result: payrollPayslips.result })
-      .from(payrollPayslips)
-      .where(
-        and(
-          eq(payrollPayslips.orgId, run.orgId),
-          inArray(
-            payrollPayslips.runId,
-            others.map((o) => o.id),
-          ),
+  if (runs.length === 0) return { runs, slips: [] };
+  const slips = await db
+    .select({
+      employeeId: payrollPayslips.employeeId,
+      runId: payrollPayslips.runId,
+      wagesCents: sql<number>`${payrollPayslips.result}->'totals'->'totalWagesCents'`,
+      countsRun: countsRunId
+        ? sql<boolean>`coalesce(${payrollPayslips.input}->'monthBefore'->'runIds' @> ${JSON.stringify([countsRunId])}::jsonb, false)`
+        : sql<boolean>`false`,
+    })
+    .from(payrollPayslips)
+    .where(
+      and(
+        eq(payrollPayslips.orgId, orgId),
+        inArray(
+          payrollPayslips.runId,
+          runs.map((r) => r.id),
         ),
-      );
-    for (const s of slips) {
-      const o = others.find((x) => x.id === s.runId);
-      if (!o || o.superseded || chain.has(o.id) || inThisRun.has(s.employeeId)) continue;
-      latestUnits.set(s.employeeId, Math.max(latestUnits.get(s.employeeId) ?? 0, s.result.month.sdlUnits1e4Cent));
+      ),
+    );
+  return { runs, slips };
+}
+
+/**
+ * The employer's SDL for a month, rounded down to the dollar once, from each employee's total wages
+ * in the `standing` runs plus `own` (the run being worked out). The statutory per-employee figure
+ * (rate, minimum, maximum) is taken on that total, as the engine does for a payslip; an employee the
+ * engine reports an SDL issue for counts as nothing here too.
+ */
+function monthSdlTotalCents(
+  month: string,
+  snapshot: MonthRuns,
+  standing: ReadonlySet<string>,
+  own: readonly { employeeId: string; wagesCents: number }[] = [],
+): number {
+  const wages = new Map<string, number>();
+  for (const s of snapshot.slips)
+    if (standing.has(s.runId)) wages.set(s.employeeId, (wages.get(s.employeeId) ?? 0) + s.wagesCents);
+  for (const o of own) wages.set(o.employeeId, (wages.get(o.employeeId) ?? 0) + o.wagesCents);
+  const units = [...wages.values()].map((totalWagesCents) => {
+    try {
+      return { units1e4Cent: computeSdl({ month, totalWagesCents }).units1e4Cent };
+    } catch {
+      return { units1e4Cent: 0 };
     }
-  }
-  const units = [...computed.map((c) => c.result.month.sdlUnits1e4Cent), ...latestUnits.values()].map((u) => ({
-    units1e4Cent: u,
-  }));
-  t.sdlMonthCents = computeSdlTotal(units).payableCents;
-  t.sdlChargedCents = t.sdlMonthCents - others.reduce((s, o) => s + (o.totals?.sdlChargedCents ?? 0), 0);
-  t.employerCostCents = t.cpfEmployerCents + (t.cpfEmployeeShareAbsorbedCents ?? 0) + t.sdlChargedCents + t.fwlCents;
-  return t;
+  });
+  return computeSdlTotal(units).payableCents;
+}
+
+/**
+ * SDL is an employer-wide figure: the month's total, rounded once (sg-rules computeSdlTotal), less what
+ * the month's approved runs already charged. It depends on the other runs of the month, not only on
+ * this run's employees, so a run computed before another one was approved is stale (`assertFresh`,
+ * `assertMonthCurrent`).
+ *
+ * The total is rebuilt from wages, never from the cumulative SDL a payslip happened to record: each
+ * employee's wages are summed over the runs that stand (approved or paid, not superseded by an
+ * adjustment, not this run's own replaced chain) plus this run's, and the statutory computation is
+ * applied once to that sum. A payslip's cumulative figure goes out of date as soon as an earlier run
+ * is adjusted, and two runs computed without seeing each other would each hide half of it.
+ */
+async function monthSdl(
+  db: Db,
+  run: PayrollRun,
+  own: readonly { employeeId: string; wagesCents: number }[],
+): Promise<{ sdlMonthCents: number; sdlChargedCents: number }> {
+  const month = await loadMonthRuns(db, run.orgId, run.month);
+  const chain = new Set(await replacedChain(db, run.orgId, run));
+  const others = month.runs.filter((r) => r.id !== run.id);
+  const standing = new Set(others.filter((r) => !r.supersededByRunId && !chain.has(r.id)).map((r) => r.id));
+  const sdlMonthCents = monthSdlTotalCents(run.month, month, standing, own);
+  return {
+    sdlMonthCents,
+    sdlChargedCents: sdlMonthCents - others.reduce((sum, o) => sum + (o.totals?.sdlChargedCents ?? 0), 0),
+  };
 }
 
 export async function computeRun(deps: AppDeps, actor: PayrollActor, runId: string) {
@@ -1067,7 +1136,18 @@ export async function computeRun(deps: AppDeps, actor: PayrollActor, runId: stri
   return loadRun(deps.db, actor.orgId, runId);
 }
 
-/** 409 when the live records no longer match what was computed. */
+/**
+ * What this run charges for SDL changed under it: another run of the month was approved, returned or
+ * replaced. Only the charge decides (it is what payroll, the cost report and the EZPay file use); the
+ * month total beside it moves with any other run's wages, even when the charge stays the same.
+ */
+const sdlChanged = (run: PayrollRun, sdl: { sdlChargedCents: number }) =>
+  run.totals !== null && run.totals.sdlChargedCents !== sdl.sdlChargedCents;
+
+/**
+ * 409 when the live records, or what the month's other runs charged, no longer match what was
+ * computed. Runs inside the submit transaction, under the month lock (`deps.db` is that transaction).
+ */
 async function assertFresh(deps: AppDeps, run: PayrollRun) {
   if (!run.computedAt || !run.inputHash) conflict("Compute the run before submitting it.");
   const { computed } = await computeAll(deps, run);
@@ -1078,10 +1158,98 @@ async function assertFresh(deps: AppDeps, run: PayrollRun) {
       { stale: true },
     );
   }
+  // SDL covers the whole employer, so another run of the month for different employees changes it
+  // without touching any of this run's employee inputs (finding P2).
+  const sdl = await monthSdl(
+    deps.db,
+    run,
+    computed.map((c) => ({ employeeId: c.input.employee.id, wagesCents: c.result.totals.totalWagesCents })),
+  );
+  if (sdlChanged(run, sdl)) {
+    conflict(
+      `Another ${monthLabel(run.month)} run was approved or changed after this run was computed, and SDL is charged once across the whole month. Recompute the run, review the changes, then submit again.`,
+      { stale: true, sdl: true },
+    );
+  }
+}
+
+/**
+ * Approval doesn't recompute, so before accepting a reviewed computation, check that the month's other
+ * runs still contribute what they did when it was computed (the same-month dependencies only: later
+ * edits to an employee's record keep their existing rules). Runs under the month lock, inside the
+ * decision's transaction. Two things depend on the other runs:
+ * - each employee's CPF ceilings, SHG and CDAC for the month count the month's approved runs that
+ *   paid them (`monthBefore.runIds` of the stored payslip);
+ * - the employer-wide SDL charge (`monthSdl`), from the stored payslips' own wages.
+ */
+async function assertMonthCurrent(db: Db, run: PayrollRun) {
+  const slips = await db
+    .select({ employeeId: payrollPayslips.employeeId, input: payrollPayslips.input, result: payrollPayslips.result })
+    .from(payrollPayslips)
+    .where(and(eq(payrollPayslips.orgId, run.orgId), eq(payrollPayslips.runId, run.id)));
+  const ids = slips.map((s) => s.employeeId);
+  const paidByOthers = ids.length
+    ? await db
+        .select({ employeeId: payrollPayslips.employeeId, runId: payrollPayslips.runId })
+        .from(payrollPayslips)
+        .innerJoin(
+          payrollRuns,
+          and(eq(payrollRuns.orgId, payrollPayslips.orgId), eq(payrollRuns.id, payrollPayslips.runId)),
+        )
+        .where(
+          and(
+            eq(payrollPayslips.orgId, run.orgId),
+            inArray(payrollPayslips.employeeId, ids),
+            eq(payrollRuns.month, run.month),
+            inArray(payrollRuns.status, ["approved", "paid"]),
+            ne(payrollRuns.id, run.id),
+          ),
+        )
+    : [];
+  const stale = (why: string, details: Record<string, unknown>): never =>
+    conflict(
+      `${why} This run can't be approved with these figures: withdraw it to draft, recompute it, then submit it again.`,
+      {
+        stale: true,
+        ...details,
+      },
+    );
+  for (const s of slips) {
+    const reviewed = [...(s.input.monthBefore?.runIds ?? [])].sort().join(",");
+    const now = paidByOthers
+      .filter((o) => o.employeeId === s.employeeId)
+      .map((o) => o.runId)
+      .sort()
+      .join(",");
+    if (reviewed !== now)
+      stale(
+        `Another ${monthLabel(run.month)} run that paid ${s.input.employee.legalName} was approved or changed after this run was computed, so their CPF for the month is out of date.`,
+        { employeeId: s.employeeId },
+      );
+  }
+  const sdl = await monthSdl(
+    db,
+    run,
+    slips.map((s) => ({ employeeId: s.employeeId, wagesCents: s.result.totals.totalWagesCents })),
+  );
+  if (sdlChanged(run, sdl))
+    stale(
+      `Another ${monthLabel(run.month)} run was approved or changed after this run was computed, so its SDL charge is out of date.`,
+      { sdl: true },
+    );
 }
 
 // ---------------------------------------------------------------------------
 // Lifecycle
+
+const runKindLabel = (r: { kind: PayrollRun["kind"]; offCycleReason: PayrollRun["offCycleReason"] }) =>
+  r.kind === "regular"
+    ? "regular"
+    : r.kind === "adjustment"
+      ? "adjustment"
+      : r.offCycleReason === "bonus"
+        ? "bonus"
+        : "final pay";
 
 /**
  * Another run of the same month, for some of the same employees, waiting for approval. Each run's
@@ -1110,38 +1278,37 @@ async function assertNoSameMonthReview(db: Db, run: PayrollRun) {
   const mine = new Set(slips.filter((s) => s.runId === run.id).map((s) => s.employeeId));
   const other = others.find((o) => slips.some((s) => s.runId === o.id && mine.has(s.employeeId)));
   if (!other) return;
-  const what =
-    other.kind === "regular"
-      ? "regular"
-      : other.kind === "adjustment"
-        ? "adjustment"
-        : other.offCycleReason === "bonus"
-          ? "bonus"
-          : "final pay";
   conflict(
-    `${monthLabel(run.month)}'s ${what} run for some of the same employees is waiting for approval, and its pay counts towards this run's CPF ceilings. Have it approved or rejected first, then recompute this run and submit it.`,
+    `${monthLabel(run.month)}'s ${runKindLabel(other)} run for some of the same employees is waiting for approval, and its pay counts towards this run's CPF ceilings. Have it approved or rejected first, then recompute this run and submit it.`,
     { runId: other.id },
   );
 }
 
 export async function submitRun(deps: AppDeps, actor: PayrollActor, runId: string) {
-  const run = await loadRun(deps.db, actor.orgId, runId);
-  assertDraft(run);
-  await assertNoSameMonthReview(deps.db, run);
-  await assertFresh(deps, run);
-  const runIssues = await runLevelIssues(deps.db, run, run.totals?.headcount ?? 0);
-  const blocking =
-    (run.totals?.blocking ?? 0) -
-    (run.issues ?? []).filter((i) => i.severity === "blocking").length +
-    runIssues.filter((i) => i.severity === "blocking").length;
-  if (blocking > 0) {
-    conflict(
-      `Resolve the ${blocking} blocking ${blocking === 1 ? "issue" : "issues"} first; they are listed at the top of the run.`,
-      { blocking },
-    );
-  }
+  const early = await loadRun(deps.db, actor.orgId, runId);
+  assertDraft(early);
   await deps.db.transaction(async (tx) => {
-    // Refuses if the run was recomputed or its inputs edited after the freshness check above.
+    // The month lock first: from here to the commit nothing else can enter review, be approved or be
+    // returned to draft for this month, so the checks below stay true when the run is written
+    // (finding P1: two submissions each saw nothing else waiting). Everything after it reads
+    // through `tx`: the run, the month's other runs and the freshness check.
+    await lockPayrollMonth(tx, actor.orgId, early.month);
+    const run = await loadRun(tx, actor.orgId, runId);
+    assertDraft(run);
+    await assertNoSameMonthReview(tx, run);
+    await assertFresh({ ...deps, db: tx }, run);
+    const runIssues = await runLevelIssues(tx, run, run.totals?.headcount ?? 0);
+    const blocking =
+      (run.totals?.blocking ?? 0) -
+      (run.issues ?? []).filter((i) => i.severity === "blocking").length +
+      runIssues.filter((i) => i.severity === "blocking").length;
+    if (blocking > 0) {
+      conflict(
+        `Resolve the ${blocking} blocking ${blocking === 1 ? "issue" : "issues"} first; they are listed at the top of the run.`,
+        { blocking },
+      );
+    }
+    // Still refuses if the run is recomputed or its inputs edited after the freshness check above.
     await transition(
       tx,
       actor.orgId,
@@ -1164,6 +1331,10 @@ export async function submitRun(deps: AppDeps, actor: PayrollActor, runId: strin
         run.inputsChangedAt
           ? eq(payrollRuns.inputsChangedAt, run.inputsChangedAt)
           : isNull(payrollRuns.inputsChangedAt),
+        // The employer-wide SDL charge is in neither hash: a computation that committed since the
+        // freshness check rewrote the totals (a different SDL on the same inputs) and must not be
+        // submitted over. The totals are what `assertFresh` just validated.
+        run.totals ? sql`${payrollRuns.totals} = ${JSON.stringify(run.totals)}::jsonb` : undefined,
       ),
     );
     const { requestId } = await submitApproval(tx, deps, actor.audit, {
@@ -1238,6 +1409,10 @@ export async function applyDecision(
     });
     return;
   }
+  // Approval doesn't recompute: under the month lock, make sure the month's other runs still add up
+  // with the figures that were reviewed (findings P1 and P2), then record the approval.
+  await lockPayrollMonth(tx, orgId, run.month);
+  await assertMonthCurrent(tx, run);
   await transition(tx, orgId, run.id, ["in_review"], {
     status: "approved",
     decidedBy: decision.decidedByUserId,
@@ -1461,6 +1636,79 @@ export async function markPaid(deps: AppDeps, actor: PayrollActor, runId: string
   return loadRun(deps.db, actor.orgId, runId);
 }
 
+interface DependentRun {
+  /** The run that rests on the returned one; unknown when only the month's SDL does. */
+  id: string | null;
+  month: string;
+  kind: PayrollRun["kind"] | null;
+  offCycleReason: PayrollRun["offCycleReason"];
+  /** In `run`'s own month (CPF and SDL dependency), not a later month (year-to-date dependency). */
+  sameMonth: boolean;
+}
+
+/**
+ * A run whose figures rest on `run`'s being approved, so `run` can't leave approval without it.
+ * - A run of the same month is dependent when one of its payslips counts `run` among the month's
+ *   earlier runs (CPF ceilings, SHG), or when the other runs' SDL charges no longer cover the month
+ *   without `run`: what the month would owe with `run` out of it (an adjustment's original standing
+ *   again) must equal the charges the other runs carry as they stand, superseded originals included,
+ *   or one of them was worked out on top of `run`. A history that was already short or over before
+ *   `run` was approved therefore holds `run` too: reopen it to adjust instead.
+ *   Both come from one batched read of the month, never from approval times, which can be equal.
+ * - A run waiting for approval, in this month or a later one of the year, always counts; so does a
+ *   later month decided at or after `run` (its CPF year-to-date figures). Approval times only order
+ *   months here, and a tie or a missing time counts as dependent.
+ */
+async function dependentRunOf(db: Db, run: PayrollRun): Promise<DependentRun | undefined> {
+  const year = run.month.slice(0, 4);
+  const later = (
+    await db
+      .select()
+      .from(payrollRuns)
+      .where(
+        and(
+          eq(payrollRuns.orgId, run.orgId),
+          inArray(payrollRuns.status, ["approved", "paid", "in_review"]),
+          ne(payrollRuns.id, run.id),
+          like(payrollRuns.month, `${year}-%`),
+          gte(payrollRuns.month, run.month),
+        ),
+      )
+  ).find(
+    (r) =>
+      r.status === "in_review" ||
+      (r.month > run.month && (r.decidedAt === null || run.decidedAt === null || r.decidedAt >= run.decidedAt)),
+  );
+  if (later)
+    return {
+      id: later.id,
+      month: later.month,
+      kind: later.kind,
+      offCycleReason: later.offCycleReason,
+      sameMonth: later.month === run.month,
+    };
+  const month = await loadMonthRuns(db, run.orgId, run.month, run.id);
+  const counting = month.slips.find((s) => s.countsRun);
+  if (counting) {
+    const r = await loadRun(db, run.orgId, counting.runId);
+    return { id: r.id, month: r.month, kind: r.kind, offCycleReason: r.offCycleReason, sameMonth: true };
+  }
+  // What the month would owe without `run` (an adjustment's original standing again) must be exactly
+  // what the other runs charged as they stand: otherwise one of them was worked out on top of `run`.
+  const without = new Set(
+    month.runs
+      .filter((r) => r.id !== run.id && (!r.supersededByRunId || r.supersededByRunId === run.id))
+      .map((r) => r.id),
+  );
+  const chargedByOthers = month.runs.reduce(
+    (sum, r) => sum + (r.id === run.id ? 0 : (r.totals?.sdlChargedCents ?? 0)),
+    0,
+  );
+  if (monthSdlTotalCents(run.month, month, without) !== chargedByOthers)
+    return { id: null, month: run.month, kind: null, offCycleReason: null, sameMonth: true };
+  return undefined;
+}
+
 /**
  * Approved but not paid → draft, to recompute and approve again (finding #10: a payee's bank account
  * changed after approval). Undoes approval's side effects: payslips are un-released, back-pay notices
@@ -1480,27 +1728,15 @@ export async function returnToDraft(deps: AppDeps, actor: PayrollActor, runId: s
       issues: [{ path: "reason", message: "Add a reason, e.g. 'Ravi's new bank account'." }],
     });
   if (run.supersededByRunId) conflict("A later adjustment already replaced this run.");
-  const later = await deps.db
-    .select({ id: payrollRuns.id, month: payrollRuns.month, decidedAt: payrollRuns.decidedAt })
-    .from(payrollRuns)
-    .where(
-      and(
-        eq(payrollRuns.orgId, actor.orgId),
-        inArray(payrollRuns.status, ["approved", "paid", "in_review"]),
-        ne(payrollRuns.id, run.id),
-      ),
-    );
-  const blocker = later.find(
-    (r) =>
-      r.month.slice(0, 4) === run.month.slice(0, 4) &&
-      r.month >= run.month &&
-      (r.decidedAt === null || (run.decidedAt !== null && r.decidedAt > run.decidedAt)),
-  );
-  if (blocker)
+  const blockedBy = (blocker: DependentRun) =>
     conflict(
-      `${monthLabel(blocker.month)} payroll was approved or submitted after this run and used its CPF year-to-date figures. Reopen this run to make an adjustment instead.`,
-      { runId: blocker.id },
+      blocker.sameMonth
+        ? `${blocker.kind ? `${monthLabel(blocker.month)}'s ${runKindLabel({ kind: blocker.kind, offCycleReason: blocker.offCycleReason })} run` : `Another ${monthLabel(blocker.month)} run`} was computed on top of this run: its CPF or SDL counts this run's figures. Reopen this run to make an adjustment instead.`
+        : `${monthLabel(blocker.month)} payroll was approved or submitted after this run and used its CPF year-to-date figures. Reopen this run to make an adjustment instead.`,
+      blocker.id ? { runId: blocker.id } : undefined,
     );
+  const blocker = await dependentRunOf(deps.db, run);
+  if (blocker) blockedBy(blocker);
   const now = deps.clock.now();
   // An open adjustment replaces this run's figures: as a draft this run could be edited, approved
   // again and paid alongside it, and it could no longer be deleted.
@@ -1525,6 +1761,11 @@ export async function returnToDraft(deps: AppDeps, actor: PayrollActor, runId: s
   const open = await openAdjustment(deps.db);
   if (open) adjustmentConflict(open.id);
   await deps.db.transaction(async (tx) => {
+    // Leaving the month's approved runs changes what its other runs would charge: take the month
+    // lock, and look again for a run submitted on top of this one meanwhile (finding P1).
+    await lockPayrollMonth(tx, actor.orgId, run.month);
+    const submittedMeanwhile = await dependentRunOf(tx, run);
+    if (submittedMeanwhile) blockedBy(submittedMeanwhile);
     await transition(tx, actor.orgId, run.id, ["approved"], {
       status: "draft",
       approvalRequestId: null,

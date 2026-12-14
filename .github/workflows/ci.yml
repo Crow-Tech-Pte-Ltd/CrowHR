@@ -322,7 +322,11 @@ jobs:
           bunx vitest run --no-file-parallelism \
             apps/server/src/migrate/migrate.test.ts \
             apps/server/src/backup/restore.test.ts \
+            apps/server/src/backup/restore-concurrency.test.ts \
             apps/server/src/workflow-concurrency.test.ts \
+            apps/server/src/outbox-concurrency.test.ts \
+            apps/server/src/payroll-month-concurrency.test.ts \
+            apps/server/src/overtime-concurrency.test.ts \
             apps/server/src/monitoring/bun-integration.test.ts
       - name: Install Chromium
         run: bunx playwright install --with-deps chromium

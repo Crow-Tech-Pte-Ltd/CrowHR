@@ -573,7 +573,15 @@ export const attendanceModule = defineModule({
         }),
       },
       handler: async ({ deps, auth, query }) => ({
-        items: await listApprovedOvertime(deps.db, auth.orgId, query.periodStart, query.periodEnd),
+        items: (await listApprovedOvertime(deps.db, auth.orgId, query.periodStart, query.periodEnd)).map(
+          ({ sourceId, employeeId, minutes, periodStart, periodEnd }) => ({
+            sourceId,
+            employeeId,
+            minutes,
+            periodStart,
+            periodEnd,
+          }),
+        ),
       }),
     }),
   ],

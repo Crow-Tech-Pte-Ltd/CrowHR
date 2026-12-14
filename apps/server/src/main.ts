@@ -13,14 +13,16 @@ import { migrationsFolder } from "@crowhr/core/migrations-folder";
 import { serve } from "@hono/node-server";
 import { desc, eq } from "drizzle-orm";
 import { applyRetention, runBackup } from "./backup/backup.ts";
-import { clearMaintenance, createMaintenanceProbe } from "./backup/maintenance.ts";
+import { createMaintenanceProbe, maintenanceMessage } from "./backup/maintenance.ts";
+import { createActivityTracker, createServingAgent, type ServingAgent } from "./backup/maintenance-agent.ts";
 import { createPgDumper } from "./backup/pg-tools.ts";
+import { enterServing, restoreHasEnded } from "./backup/restore.ts";
 import { createBackupScheduler } from "./backup/schedule.ts";
 import { ConfigError, loadConfig, type ServerConfig } from "./config.ts";
 import { waitForDatabase } from "./db/wait.ts";
 import { type Database, openDatabase } from "./db.ts";
 import { createServerDeps } from "./deps.ts";
-import { createServerApp, createStartingApp } from "./http.ts";
+import { createMaintenanceApp, createServerApp, createStartingApp } from "./http.ts";
 import { MailerConfigError, mailerFromEnv } from "./mailer.ts";
 import { currentSchemaTag, databaseHasData, planMigrations, readBundledMigrations } from "./migrate/runner.ts";
 import { migrateOnStart } from "./migrate/start.ts";
@@ -97,6 +99,21 @@ export async function startServer(options: StartOptions = {}) {
     }
   }
 
+  // Restore coordination (findings R1, R2). While this process may serve it holds the shared
+  // `crowhr:serving` lock; a restore needs it exclusively, so it waits until this process has refused
+  // new requests, finished the requests, the startup work and the scheduler sweep it already has, and
+  // let go. A process that has stepped aside for a restore never serves again: it exits, and the
+  // container's restart policy starts a fresh one that inspects the restore's marker first.
+  const rawMaintenance = createMaintenanceProbe(config.DATA_DIR);
+  const activity = createActivityTracker();
+  let scheduler: ReturnType<typeof createIntervalScheduler> | null = null;
+  let agent: ServingAgent | null = null;
+  let releaseServing: (() => Promise<void>) | null = null;
+  let servingLost = false;
+  let leaveStartup: () => void = () => undefined;
+  /** What the guard and the scheduler ask: the marker, and "restoring" for good once this process saw one. */
+  const maintenance = () => (agent ? agent.probe() : rawMaintenance());
+
   // Listen straight away so health checks see `starting` (503) instead of connection refused
   // while we wait for the database and run migrations.
   let handler: Fetch = createStartingApp().fetch;
@@ -125,6 +142,8 @@ export async function startServer(options: StartOptions = {}) {
     }, 25_000).unref();
     server.close(async () => {
       await stopScheduler?.();
+      agent?.stop();
+      await releaseServing?.().catch(() => undefined); // a held lock keeps the pool from closing
       await database?.close().catch(() => undefined);
       await monitoring?.flush(2000).catch(() => false);
       process.exit(0);
@@ -136,14 +155,71 @@ export async function startServer(options: StartOptions = {}) {
   process.once("SIGTERM", () => shutdown("SIGTERM"));
 
   try {
-    // A restore finished (or crashed) before this start: the new process serves the restored data.
-    await clearMaintenance(config.DATA_DIR);
     database = await openDatabase(config.DATABASE_URL, monitoring?.startDatabaseSpan);
     if (database.driver === "pglite") {
       logger.warn("Using in-process PGlite. Fine for development; use PostgreSQL in production.");
     }
     const db = database;
     await waitForDatabase(() => db.probe(), { timeoutSeconds: config.DB_WAIT_SECONDS, logger });
+
+    // A restore may have been running, or may have stopped part-way (finding R1). Never serve, migrate
+    // or schedule anything while the data could be half restored: park until the marker says it is safe.
+    let parked: string | null = null;
+    for (;;) {
+      const entry = await enterServing({
+        dataDir: config.DATA_DIR,
+        backupDir: config.BACKUP_DIR,
+        filesDir: config.FILE_STORAGE_DIR,
+        lock: db.lock,
+        logger,
+        onServingLost: () => {
+          servingLost = true;
+          agent?.lost();
+        },
+      });
+      if (entry.action === "serve") {
+        let released = false;
+        releaseServing = async () => {
+          if (released) return;
+          released = true;
+          await entry.releaseServing();
+        };
+        break;
+      }
+      if (parked !== entry.reason) {
+        parked = entry.reason;
+        logger.warn(
+          entry.reason === "running"
+            ? "A restore is running; waiting for it to finish before starting"
+            : "Crow HR stays offline: a restore did not finish",
+          { message: maintenanceMessage(entry.info) },
+        );
+      }
+      const info = entry.info;
+      handler = createMaintenanceApp(() => info).fetch;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (shuttingDown) return;
+    }
+    if (parked) {
+      handler = createStartingApp().fetch;
+      logger.info("The restore is settled; starting");
+    }
+    // Startup is work a restore has to wait for, from the moment this process holds the serving lock.
+    leaveStartup = activity.enter();
+    const stepAside = releaseServing as () => Promise<void>;
+    agent = createServingAgent({
+      probe: rawMaintenance,
+      tracker: activity,
+      drainers: [() => scheduler?.drain() ?? Promise.resolve()],
+      releaseServing: stepAside,
+      restoreEnded: () => restoreHasEnded(db.lock),
+      onRetired: () => shutdown("restore"),
+      // No drain: a restore may be replacing the database right now. Exiting rolls back what is in flight.
+      onLockLost: () => process.exit(1),
+      logger,
+    });
+    agent.start();
+    if (servingLost) agent.lost();
 
     if (config.MIGRATE_ON_START) {
       const result = await migrateOnStart({ config, database, logger });
@@ -181,7 +257,6 @@ export async function startServer(options: StartOptions = {}) {
       ...(config.SETUP_CODE ? { generate: () => config.SETUP_CODE as string } : {}),
     });
 
-    const maintenance = createMaintenanceProbe(config.DATA_DIR);
     const deps = createServerDeps(config, database, logger, key.bytes, {
       ...(mailer ? { mailer } : {}),
       ...options.deps,
@@ -197,6 +272,7 @@ export async function startServer(options: StartOptions = {}) {
       webDistDir: config.WEB_DIST_DIR,
       brandingDir: join(config.DATA_DIR, "branding"),
       maintenance,
+      tracker: activity,
       modules: options.modules ?? [],
       browserMonitoring: browserMonitoringFrom(config.monitoring),
       onApiRoute: monitoring ? (method, route) => monitoring.nameRequest(method, route) : null,
@@ -210,24 +286,30 @@ export async function startServer(options: StartOptions = {}) {
     // One in-process scheduler (every 60 s, and once now): the workflows sweep (escalations,
     // reminders, email outbox, transitions) and the nightly backup check. Paused during a restore.
     const backups = scheduledBackups(config, database, logger, () => maintenance() !== null);
-    const scheduler = createIntervalScheduler({
+    const sweeps = createIntervalScheduler({
       deps,
       isPaused: () => maintenance() !== null,
       jobs: backups ? [{ name: "backup", run: () => backups.tick() }] : [],
     });
-    scheduler.start();
+    scheduler = sweeps;
+    sweeps.start();
     stopScheduler = async () => {
-      await scheduler.stop();
+      await sweeps.stop();
       await backups?.stop();
       mailer?.close();
     };
   } catch (err) {
     if (err instanceof StartupError) {
       console.error(`\nCrow HR cannot start.\n${err.message}\n`);
-      await database?.close().catch(() => undefined);
+      // The serving lock holds one pool connection until it is released; pool.end() waits for it forever.
+      agent?.stop();
+      await releaseServing?.().catch(() => undefined);
+      await Promise.race([database?.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000))]);
       process.exit(err.exitCode);
     }
     throw err;
+  } finally {
+    leaveStartup();
   }
 }
 

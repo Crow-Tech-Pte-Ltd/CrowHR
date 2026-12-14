@@ -8,19 +8,27 @@ import { PageHeader } from "../../../components/page-header.tsx";
 import { ErrorNote } from "../../../components/section.tsx";
 import { type Translate, useT } from "../../../i18n/index.ts";
 import { type ClaimDto, type ClaimRowDto, claimListQuery, myTotalsQuery } from "./-lib/api.ts";
-import { compareClaimNumbers } from "./-lib/claim-number.ts";
 import { ClaimSheet } from "./-lib/claim-sheet.tsx";
+import { ClaimsPager } from "./-lib/pager.tsx";
+import { CLAIMS_PAGE_SIZE, clampPage, parsePage } from "./-lib/paging.ts";
+import { apiToSorting, parseSort, SORT_COLUMNS, sortingToApi } from "./-lib/sort.ts";
 import { ClaimStatusPill } from "./-lib/ui.tsx";
 
 interface ClaimsSearch {
   status?: string;
   new?: boolean;
+  /** 1-based page of the list; absent for the first. */
+  page?: number;
+  /** One of the list API's sorts (`-totalCents`); absent for newest first. */
+  sort?: string;
 }
 
 export const Route = createFileRoute("/_app/claims/")({
   validateSearch: (s: Record<string, unknown>): ClaimsSearch => ({
     status: typeof s.status === "string" && s.status ? s.status : undefined,
     new: s.new === true || s.new === "1" || s.new === 1 ? true : undefined,
+    page: parsePage(s.page),
+    sort: parseSort(s.sort),
   }),
   component: MyClaimsPage,
 });
@@ -49,11 +57,10 @@ const ONE_STATUS = new Set(["submitted", "approved", "paid", "draft"]);
 const claimColumns = (tWorkflow: Translate): ColumnDef<ClaimRowDto, unknown>[] => [
   {
     id: "claim",
+    sortDescFirst: SORT_COLUMNS.claim?.descFirst,
     header: tWorkflow("Claim"),
     accessorFn: (r) => r.claimNumber ?? undefined,
-    // Numeric (C-9999 before C-10000); drafts have no number and stay last either way.
-    sortUndefined: "last",
-    sortingFn: (a, b) => compareClaimNumbers(a.original.claimNumber, b.original.claimNumber),
+    // Sorted by the server, in number order (C-9999 before C-10000), drafts last.
     cell: ({ row }) => (
       <span className="num whitespace-nowrap">
         {row.original.claimNumber ?? <span className="text-primary-200">{tWorkflow("Draft")}</span>}
@@ -62,6 +69,7 @@ const claimColumns = (tWorkflow: Translate): ColumnDef<ClaimRowDto, unknown>[] =
   },
   {
     id: "what",
+    enableSorting: false,
     header: tWorkflow("For"),
     accessorFn: (r) => what(r, tWorkflow),
     cell: ({ row }) => (
@@ -78,12 +86,14 @@ const claimColumns = (tWorkflow: Translate): ColumnDef<ClaimRowDto, unknown>[] =
   },
   {
     id: "dates",
+    enableSorting: false,
     header: tWorkflow("Expense dates"),
     accessorFn: (r) => r.expenseFrom ?? "",
     cell: ({ row }) => <span className="num whitespace-nowrap">{dates(row.original)}</span>,
   },
   {
     id: "amount",
+    sortDescFirst: SORT_COLUMNS.amount?.descFirst,
     header: tWorkflow("Amount"),
     accessorFn: (r) => r.totalCents,
     cell: ({ row }) => <span className="num">{formatMoney(row.original.totalCents)}</span>,
@@ -91,12 +101,14 @@ const claimColumns = (tWorkflow: Translate): ColumnDef<ClaimRowDto, unknown>[] =
   },
   {
     id: "status",
+    enableSorting: false,
     header: tWorkflow("Status"),
     accessorFn: (r) => r.status,
     cell: ({ row }) => <ClaimStatusPill status={row.original.status} />,
   },
   {
     id: "paid",
+    enableSorting: false,
     header: tWorkflow("Paid"),
     accessorFn: (r) => r.paidOn ?? "",
     cell: ({ row }) =>
@@ -125,7 +137,21 @@ function MyClaimsPage() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const [sheet, setSheet] = React.useState(!!search.new);
-  const list = useQuery({ ...claimListQuery({ mine: true, status: search.status }), enabled: !!me.employeeId });
+  const page = search.page ?? 1;
+  const list = useQuery({
+    ...claimListQuery({ mine: true, status: search.status, sort: search.sort, page }),
+    enabled: !!me.employeeId,
+  });
+  const setPage = (next: number) =>
+    void navigate({ search: (s: ClaimsSearch) => ({ ...s, page: next > 1 ? next : undefined }) });
+  // A page past the end (claims were withdrawn, or an old link) goes to the last page that exists.
+  const total = list.data?.total;
+  React.useEffect(() => {
+    if (total === undefined) return;
+    const last = clampPage(page, total, CLAIMS_PAGE_SIZE);
+    if (last !== page)
+      void navigate({ search: (s: ClaimsSearch) => ({ ...s, page: last > 1 ? last : undefined }), replace: true });
+  }, [total, page, navigate]);
   const totals = useQuery({ ...myTotalsQuery, enabled: !!me.employeeId });
   const scopes = me.permissions["claims:read"] ?? [];
   const reviewer = scopes.includes("all") || scopes.includes("team");
@@ -232,7 +258,11 @@ function MyClaimsPage() {
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => void navigate({ search: (s: ClaimsSearch) => ({ ...s, status: f.value || undefined }) })}
+              onClick={() =>
+                void navigate({
+                  search: (s: ClaimsSearch) => ({ ...s, status: f.value || undefined, page: undefined }),
+                })
+              }
               className={cn(
                 "focus-ring h-8 shrink-0 rounded-md border px-3 font-azeret text-2xs font-medium",
                 active
@@ -288,11 +318,19 @@ function MyClaimsPage() {
           data={rows}
           getRowId={(r) => r.id}
           loading={list.isPending}
+          sorting={apiToSorting(search.sort ?? "-createdAt", SORT_COLUMNS)}
+          manualSorting
+          onSortingChange={(next) =>
+            void navigate({
+              search: (s: ClaimsSearch) => ({ ...s, sort: sortingToApi(next, SORT_COLUMNS), page: undefined }),
+            })
+          }
           onRowActivate={(row) => void navigate({ to: "/claims/$claimId", params: { claimId: row.original.id } })}
           empty={<EmptyState variant="plain" {...emptyCopy} />}
         />
       </div>
       {!list.isPending && rows.length === 0 ? <EmptyState className="md:hidden" {...emptyCopy} /> : null}
+      <ClaimsPager page={page} total={total} onPage={setPage} />
       <ClaimSheet {...sheetProps} />
     </>
   );

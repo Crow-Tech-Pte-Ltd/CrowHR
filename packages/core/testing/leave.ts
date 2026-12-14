@@ -45,10 +45,15 @@ export interface LeaveWorld {
 
 export const LEAVE_WORLD_NOW = "2026-10-31T01:00:00.000Z";
 
-export async function createLeaveWorld(opts: { now?: string } = {}): Promise<LeaveWorld> {
+/**
+ * `db`: a migrated database to use instead of the in-memory one, for tests that need real
+ * connections (the self-host CI job's PostgreSQL, see apps/server/src/overtime-concurrency.test.ts).
+ */
+export async function createLeaveWorld(opts: { now?: string; db?: TestDb["db"] } = {}): Promise<LeaveWorld> {
   const t = await createTestDb();
   const clock = movableClock(opts.now ?? LEAVE_WORLD_NOW);
-  const deps = createTestDeps(t.db, { clock, reportingScope: createReportingScopeResolver(t.db) });
+  const db = opts.db ?? t.db;
+  const deps = createTestDeps(db, { clock, reportingScope: createReportingScopeResolver(db) });
   const h = await createPeopleHarness(deps, { orgName: "Kampong Kopi Pte. Ltd." });
   delete (h.deps as { people?: unknown }).people;
   const structure = await seedBasicStructure(h);

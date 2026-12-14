@@ -148,6 +148,7 @@ describe("payroll feeds limited to approved timesheets", () => {
         minutes: 90,
         periodStart: "2026-10-12",
         periodEnd: "2026-10-12",
+        statutory: true,
       },
     ]);
     expect(await daysWorked()).toEqual([

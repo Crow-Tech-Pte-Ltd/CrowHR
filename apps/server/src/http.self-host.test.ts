@@ -5,7 +5,8 @@ import { createMemoryLogger, schema } from "@crowhr/core";
 import { createTestDb, createTestDeps, type TestDb } from "@crowhr/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearMaintenance, createMaintenanceProbe, setMaintenance } from "./backup/maintenance.ts";
-import { createServerApp, createStartingApp } from "./http.ts";
+import { createActivityTracker } from "./backup/maintenance-agent.ts";
+import { createMaintenanceApp, createServerApp, createStartingApp } from "./http.ts";
 import { createClientResolver, readObservation } from "./proxy/client.ts";
 import { parseTrustedProxies } from "./proxy/trust.ts";
 import { createSetupGate } from "./setup/gate.ts";
@@ -68,7 +69,7 @@ describe("server: self-hosting HTTP behaviour", () => {
   it("maintenance: 503 everywhere while a restore runs", async () => {
     const app = createServerApp(createTestDeps(testDb.db), {
       webDistDir: join(dir, "dist"),
-      maintenance: createMaintenanceProbe(dir, 0),
+      maintenance: createMaintenanceProbe(dir),
     });
     await setMaintenance(dir, "restoring");
     const health = await app.request("/api/health");
@@ -82,6 +83,43 @@ describe("server: self-hosting HTTP behaviour", () => {
     expect(await page.text()).toContain("restoring a backup");
     await clearMaintenance(dir);
     expect((await app.request("/api/health")).status).toBe(200);
+  });
+
+  it("maintenance: the request right after a restore starts is refused, even with a warm probe, and counted requests are tracked", async () => {
+    const tracker = createActivityTracker();
+    const app = createServerApp(createTestDeps(testDb.db), {
+      webDistDir: join(dir, "dist"),
+      maintenance: createMaintenanceProbe(dir),
+      tracker,
+    });
+    expect((await app.request("/api/health")).status).toBe(200); // warms the probe: "no maintenance"
+    await setMaintenance(dir, "restoring", new Date(), { restoreId: "r1", phase: "draining" });
+    const refused = await app.request("/api/v1/setup", { method: "POST" });
+    expect(refused.status).toBe(503);
+    expect((await app.request("/")).status).toBe(503);
+    expect(tracker.active).toBe(0); // refused requests are not left counted
+    await clearMaintenance(dir);
+    expect((await app.request("/api/health")).status).toBe(200);
+    expect(tracker.active).toBe(0);
+  });
+
+  it("an interrupted restore answers 503 with the command that finishes it, never the app", async () => {
+    await setMaintenance(dir, "interrupted", new Date(), { restoreId: "r1", phase: "files-installed" });
+    const probe = createMaintenanceProbe(dir);
+    const parked = createMaintenanceApp(() => probe() ?? { state: "interrupted", since: "" });
+    const health = await parked.request("/api/health");
+    expect(health.status).toBe(503);
+    expect(await health.json()).toMatchObject({
+      status: "maintenance",
+      message: expect.stringContaining("crowhr restore --resume"),
+    });
+    expect((await parked.request("/api/v1/employees")).status).toBe(503);
+    const page = await parked.request("/payroll");
+    expect(page.status).toBe(503);
+    expect(await page.text()).toContain("crowhr restore --resume");
+    // Same answer through the full app while the marker exists.
+    const app = createServerApp(createTestDeps(testDb.db), { webDistDir: join(dir, "dist"), maintenance: probe });
+    expect((await app.request("/api/v1/setup")).status).toBe(503);
   });
 
   it("uses the TCP peer, not spoofed X-Forwarded-For, and tells the operator once", async () => {

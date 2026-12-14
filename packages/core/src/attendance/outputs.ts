@@ -30,7 +30,9 @@ const covers = (approved: readonly AttendanceTimesheet[], employeeId: string, da
   approved.some((a) => a.employeeId === employeeId && a.periodStart <= date && date <= a.periodEnd);
 
 /**
- * Approved claims dated within [periodStart, periodEnd], one entry per claim (period = that date).
+ * Approved claims dated within [periodStart, periodEnd], one entry per claim (period = that date),
+ * with the Part 4 classification the claim was approved under (`statutory`; payroll's feed only,
+ * the public API leaves it out).
  * When payroll is limited to approved timesheets, only claims dated inside one; the others are
  * listed once their timesheet is approved (payroll reads unpaid claims from earlier periods too).
  */
@@ -65,6 +67,7 @@ export async function listApprovedOvertime(db: Db, orgId: string, periodStart: s
       minutes: r.approvedMinutes ?? r.claimedMinutes,
       periodStart: r.workDate,
       periodEnd: r.workDate,
+      statutory: r.statutory,
     }),
   );
 }

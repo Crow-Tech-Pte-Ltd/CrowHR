@@ -1,0 +1,899 @@
+{
+  "generatedBy": "baab9025",
+  "slips": {
+    "A": {
+      "input": {
+        "fwl": null,
+        "run": {
+          "id": "01a18f78-7a80-7a1c-ac8e-b7645f9cc7da",
+          "kind": "regular",
+          "month": "2026-11",
+          "payDate": "2026-11-28",
+          "periodEnd": "2026-11-30",
+          "periodStart": "2026-11-01",
+          "offCycleReason": null
+        },
+        "items": [
+          {
+            "id": "01a18f78-7a80-7bee-9e2c-7c44d6b8ccfc",
+            "date": null,
+            "days": null,
+            "kind": "overtime",
+            "label": "Dated OT",
+            "source": "manual",
+            "minutes": 60,
+            "cpfLiable": true,
+            "periodEnd": "2026-10-20",
+            "wageClass": null,
+            "amountCents": null,
+            "periodStart": "2026-10-20",
+            "awPayableDate": null,
+            "deductionCategory": null
+          },
+          {
+            "id": "01a18f78-7a80-7e7b-b931-c944b9e486e1",
+            "date": null,
+            "days": null,
+            "kind": "overtime",
+            "label": "Undated OT",
+            "source": "manual",
+            "minutes": 30,
+            "cpfLiable": true,
+            "periodEnd": null,
+            "wageClass": null,
+            "amountCents": null,
+            "periodStart": null,
+            "awPayableDate": null,
+            "deductionCategory": null
+          },
+          {
+            "id": "attendance:01a18f78-7a80-7883-9cd8-c6147ffed187",
+            "date": null,
+            "days": null,
+            "kind": "overtime",
+            "label": "Overtime (approved in attendance)",
+            "source": "attendance",
+            "minutes": 120,
+            "cpfLiable": true,
+            "periodEnd": "2026-10-15",
+            "wageClass": null,
+            "amountCents": null,
+            "periodStart": "2026-10-15",
+            "awPayableDate": null,
+            "deductionCategory": null
+          }
+        ],
+        "employee": {
+          "id": "01a18f78-7a80-7060-b5f7-c6d1109aa5e1",
+          "dob": "1990-01-01",
+          "race": ["chinese"],
+          "idMasked": "S****919E",
+          "isMuslim": false,
+          "workPass": null,
+          "isWorkman": false,
+          "legalName": "Ravi Kumar",
+          "residency": {
+            "status": "SC"
+          },
+          "shgOptedOut": false,
+          "employeeNumber": "E0001"
+        },
+        "employer": {
+          "legalName": "Kopi Kaki Pte. Ltd."
+        },
+        "allowances": [
+          {
+            "id": "01a18f78-7a80-7ef9-bbf0-ac2e38e36422",
+            "to": null,
+            "code": "TRANSPORT",
+            "from": "2020-01-01",
+            "name": "Transport allowance",
+            "prorate": true,
+            "cpfLiable": true,
+            "amountCents": 20000,
+            "grossRateIncluded": null
+          }
+        ],
+        "employment": {
+          "pattern": [0, 1, 1, 1, 1, 1, 0],
+          "hireDate": "2020-01-01",
+          "jobTitle": "Account Executive",
+          "department": "Sales",
+          "weeklyMinutes": 2400,
+          "lastWorkingDay": null,
+          "cessationReason": null
+        },
+        "monthBefore": null,
+        "compensation": [
+          {
+            "to": null,
+            "from": "2020-01-01",
+            "payBasis": "monthly",
+            "amountCents": 260000
+          }
+        ],
+        "engineVersion": 1,
+        "awRecoveryOpen": [],
+        "cpfStateBefore": {
+          "awPayments": [],
+          "owSubjectCents": 280000
+        },
+        "cpfStateSource": "stored state after the October 2026 payroll (run 4abfe3b8)",
+        "reimbursements": [],
+        "snapshotIssues": [
+          {
+            "code": "YTD_BEFORE_CROWHR_MISSING",
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/what-constitutes-wages-for-cpf-contributions",
+            "message": "Employed since January 2026, but January 2026 to September 2026 were not paid in Crow HR and have no year-to-date opening balance. The AW ceiling counts only the months Crow HR knows. Import the 2026 opening balances in People → Import.",
+            "severity": "warning"
+          }
+        ]
+      },
+      "result": {
+        "engineVersion": 1,
+        "lines": [
+          {
+            "code": "BASIC",
+            "kind": "earning",
+            "category": "basic",
+            "label": "Basic salary",
+            "amountCents": 260000,
+            "wageClass": "OW",
+            "cpfLiable": true,
+            "detail": null,
+            "itemId": null
+          },
+          {
+            "code": "ALLOWANCE_TRANSPORT",
+            "kind": "earning",
+            "category": "allowance",
+            "label": "Transport allowance",
+            "amountCents": 20000,
+            "wageClass": "OW",
+            "cpfLiable": true,
+            "detail": null,
+            "itemId": null
+          },
+          {
+            "code": "OT_b8ccfc",
+            "kind": "earning",
+            "category": "overtime",
+            "label": "Dated OT",
+            "amountCents": 2040,
+            "wageClass": "AW",
+            "cpfLiable": true,
+            "detail": "1 h, 20 Oct 2026–20 Oct 2026",
+            "itemId": "01a18f78-7a80-7bee-9e2c-7c44d6b8ccfc"
+          },
+          {
+            "code": "OT_e486e1",
+            "kind": "earning",
+            "category": "overtime",
+            "label": "Undated OT",
+            "amountCents": 1020,
+            "wageClass": "OW",
+            "cpfLiable": true,
+            "detail": "0.5 h",
+            "itemId": "01a18f78-7a80-7e7b-b931-c944b9e486e1"
+          },
+          {
+            "code": "OT_fed187",
+            "kind": "earning",
+            "category": "overtime",
+            "label": "Overtime (approved in attendance)",
+            "amountCents": 4080,
+            "wageClass": "AW",
+            "cpfLiable": true,
+            "detail": "2 h, 15 Oct 2026–15 Oct 2026",
+            "itemId": "attendance:01a18f78-7a80-7883-9cd8-c6147ffed187"
+          },
+          {
+            "code": "CPF_EMPLOYEE",
+            "kind": "deduction",
+            "category": "cpf_employee",
+            "label": "Employee CPF",
+            "amountCents": 57400,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": "CPF Table 1 (2026), age 55 and below",
+            "itemId": null
+          },
+          {
+            "code": "SHG_CDAC",
+            "kind": "deduction",
+            "category": "shg",
+            "label": "CDAC contribution",
+            "amountCents": 100,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": null,
+            "itemId": null
+          },
+          {
+            "code": "CPF_EMPLOYER",
+            "kind": "employer",
+            "category": "cpf_employer",
+            "label": "Employer CPF",
+            "amountCents": 48800,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": null,
+            "itemId": null
+          }
+        ],
+        "totals": {
+          "fwlCents": 0,
+          "netCents": 229640,
+          "nplCents": 0,
+          "shgCents": 100,
+          "awCpfCents": 6120,
+          "basicCents": 260000,
+          "grossCents": 287140,
+          "owCpfCents": 281020,
+          "overtimeCents": 7140,
+          "additionalCents": 0,
+          "allowancesCents": 20000,
+          "netPayableCents": 229640,
+          "sdlUnits1e4Cent": 7178500,
+          "totalWagesCents": 287140,
+          "cpfEmployeeCents": 57400,
+          "cpfEmployerCents": 48800,
+          "employerCostCents": 49517,
+          "cpfAwRecoveredCents": 0,
+          "reimbursementsCents": 0,
+          "otherDeductionsCents": 0,
+          "employeeDeductionsCents": 57500,
+          "cpfEmployeeShareAbsorbedCents": 0
+        },
+        "month": {
+          "owCpfCents": 281020,
+          "awCpfCents": 6120,
+          "totalWagesCents": 287140,
+          "cpfTotalCents": 106200,
+          "cpfEmployeeCents": 57400,
+          "cpfEmployerCents": 48800,
+          "shgCents": {
+            "CDAC": 100
+          },
+          "sdlUnits1e4Cent": 7178500
+        },
+        "charged": {
+          "cpfTotalCents": 106200,
+          "cpfEmployeeCents": 57400,
+          "cpfAwTopUpEmployeeCents": 0,
+          "cpfEmployerCents": 48800,
+          "shgCents": {
+            "CDAC": 100
+          },
+          "sdlUnits1e4Cent": 7178500
+        },
+        "cpf": {
+          "residencyCategory": "SC",
+          "ageBand": "AGE_55_AND_BELOW",
+          "ageBandLabel": "55 and below",
+          "rateTableId": "CPF_2026_SC_AND_SPR3",
+          "wageBand": "FULL",
+          "owSubjectCents": 281020,
+          "awSubjectCents": 6120,
+          "awNotSubjectCents": 0,
+          "awCeiling": {
+            "basis": "ESTIMATE",
+            "annualOwSubjectCents": 842040,
+            "annualAwCeilingCents": 9357960,
+            "headroomBeforeCents": 9357960,
+            "headroomAfterCents": 9351840
+          },
+          "priorAwShortfallCents": 0,
+          "priorAwExcessCents": 0,
+          "exactTotal": "531209/5",
+          "exactEmployee": "57428"
+        },
+        "shgFunds": ["CDAC"],
+        "overtime": {
+          "minutes": 210,
+          "periods": [
+            {
+              "label": "Dated OT",
+              "periodStart": "2026-10-20",
+              "periodEnd": "2026-10-20",
+              "minutes": 60,
+              "payCents": 2040
+            },
+            {
+              "label": "Undated OT",
+              "periodStart": null,
+              "periodEnd": null,
+              "minutes": 30,
+              "payCents": 1020
+            },
+            {
+              "label": "Overtime (approved in attendance)",
+              "periodStart": "2026-10-15",
+              "periodEnd": "2026-10-15",
+              "minutes": 120,
+              "payCents": 4080
+            }
+          ]
+        },
+        "awTopUp": null,
+        "hourly": null,
+        "rules": [
+          {
+            "family": "MOM incomplete month",
+            "id": "monthly gross / working days × days worked",
+            "effectiveFrom": "2025-01-01",
+            "effectiveTo": null,
+            "source": "https://www.mom.gov.sg/employment-practices/salary/monthly-and-daily-salary"
+          },
+          {
+            "family": "EA overtime",
+            "id": "1.5 × hourly basic",
+            "effectiveFrom": "2019-04-01",
+            "effectiveTo": null,
+            "source": "https://www.mom.gov.sg/employment-practices/hours-of-work-overtime-and-rest-days"
+          },
+          {
+            "family": "CPF rate table 1",
+            "id": "CPF_2026_SC_AND_SPR3",
+            "effectiveFrom": "2026-01-01",
+            "effectiveTo": "2027-01-01",
+            "source": "https://www.cpf.gov.sg/content/dam/web/employer/employer-obligations/documents/CPFcontributionratesfrom1Jan2026.pdf"
+          },
+          {
+            "family": "CPF OW ceiling",
+            "id": "S$8,000.00",
+            "effectiveFrom": "2026-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/content/dam/web/employer/employer-obligations/documents/CPFcontributionratesfrom1Jan2026.pdf"
+          },
+          {
+            "family": "CPF Annual Salary Ceiling",
+            "id": "S$102,000.00",
+            "effectiveFrom": "2016-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/service/article/what-is-the-ordinary-wage-ow-ceiling"
+          },
+          {
+            "family": "CDAC table",
+            "id": "CDAC 2025-01-01",
+            "effectiveFrom": "2025-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/contributions-to-self-help-groups"
+          },
+          {
+            "family": "SDL",
+            "id": "0.25% (min $2, max $11.25)",
+            "effectiveFrom": "2026-07-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/skills-development-levy"
+          }
+        ],
+        "working": [
+          {
+            "section": "basic",
+            "code": "BASIC_FULL_MONTH",
+            "text": "Full month at S$2,600.00: no pro-ration."
+          },
+          {
+            "section": "allowances",
+            "code": "ALLOWANCE",
+            "text": "Transport allowance: S$200.00, CPF-liable OW."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_PART4",
+            "text": "Non-workman with basic $2,600.00 ≤ $2,600.00 → covered by Part 4."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_HOURLY",
+            "text": "Hourly basic rate = (12 × $2,600.00) / (52 × 44) = $≈13.636363, limited to MOM's published non-workman hourly cap $13.60"
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_PAY",
+            "text": "OT pay = hourly rate × 1.5 × 1 h = $20.40 → $20.40 (rounded half up to the cent)."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_PART4",
+            "text": "Non-workman with basic $2,600.00 ≤ $2,600.00 → covered by Part 4."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_HOURLY",
+            "text": "Hourly basic rate = (12 × $2,600.00) / (52 × 44) = $≈13.636363, limited to MOM's published non-workman hourly cap $13.60"
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_PAY",
+            "text": "OT pay = hourly rate × 1.5 × 0.5 h = $10.20 → $10.20 (rounded half up to the cent)."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_PART4",
+            "text": "Non-workman with basic $2,600.00 ≤ $2,600.00 → covered by Part 4."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_HOURLY",
+            "text": "Hourly basic rate = (12 × $2,600.00) / (52 × 44) = $≈13.636363, limited to MOM's published non-workman hourly cap $13.60"
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_PAY",
+            "text": "OT pay = hourly rate × 1.5 × 2 h = $40.80 → $40.80 (rounded half up to the cent)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_YTD_SOURCE",
+            "text": "Year-to-date CPF state before November 2026: stored state after the October 2026 payroll (run 4abfe3b8)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_RATE_TABLE",
+            "text": "Nov 2026: Singapore Citizen; age band 55 and below → CPF_2026_SC_AND_SPR3 (CPF Table 1)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_OW_CEILING",
+            "text": "OW $2,810.20 is within the OW ceiling $8,000.00 → OW subject to CPF $2,810.20."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_AW_CEILING",
+            "text": "AW ceiling (estimate): $102,000.00 − $8,420.40 estimated OW subject for 2026 ($2,800.00 earlier + $2,810.20 this month + 1 × $2,810.20 projected) = $93,579.60."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_AW_SUBJECT",
+            "text": "AW headroom $93,579.60 − $0.00 already subject = $93,579.60; AW $61.20 → $61.20 subject to CPF."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_WAGE_BAND",
+            "text": "Total wages for the month before ceilings $2,871.40: > $750 → full rates."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_TOTAL",
+            "text": "Total = 37% × ($2,810.20 + $61.20) = $1,062.418 → rounded to the nearest dollar $1,062.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_EMPLOYEE",
+            "text": "Employee = 20% × ($2,810.20 + $61.20) = $574.28 → rounded down to $574.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_EMPLOYER",
+            "text": "Employer = total − employee = $1,062.00 − $574.00 = $488.00."
+          },
+          {
+            "section": "shg",
+            "code": "SHG_RACE_FUND",
+            "text": "Chinese, Singapore Citizen → CDAC."
+          },
+          {
+            "section": "shg",
+            "code": "SHG_TABLE",
+            "text": "CDAC: total wages $2,871.40 → band up to $3,500.00 → $1.00."
+          },
+          {
+            "section": "sdl",
+            "code": "SDL_EMPLOYEE",
+            "text": "SDL = 0.25% × $2,871.40 = $7.1785 (exact; rounded only in the employer total)."
+          },
+          {
+            "section": "deductions",
+            "code": "EA_OVERALL_CAP",
+            "text": "Deductions counted toward the 50% limit (EA s 32: all but absence, advances, loans, unearned benefits, overpaid salary and co-operative payments; employee CPF and SHG included): $575.00 of $1,435.70."
+          }
+        ],
+        "issues": [
+          {
+            "code": "YTD_BEFORE_CROWHR_MISSING",
+            "severity": "warning",
+            "message": "Employed since January 2026, but January 2026 to September 2026 were not paid in Crow HR and have no year-to-date opening balance. The AW ceiling counts only the months Crow HR knows. Import the 2026 opening balances in People → Import.",
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/what-constitutes-wages-for-cpf-contributions"
+          },
+          {
+            "code": "EA_OT_PAID_LATE",
+            "severity": "warning",
+            "message": "Overtime \"Dated OT\" (performed to 20 Oct 2026) must be paid within 14 days after the salary period it was worked in, by 14 Nov 2026; the pay date is 28 Nov 2026.",
+            "source": "https://sso.agc.gov.sg/Act/EmA1968?ProvIds=pr21-",
+            "ref": {
+              "itemId": "01a18f78-7a80-7bee-9e2c-7c44d6b8ccfc"
+            }
+          },
+          {
+            "code": "OT_EARLIER_PERIOD_AW",
+            "severity": "warning",
+            "message": "Overtime \"Dated OT\" is for 20 Oct 2026–20 Oct 2026 and is paid in November 2026, so it is treated as AW of November 2026. If it was payable by the 14th, it is OW of its own month: put it in that month's adjustment instead.",
+            "source": "https://www.cpf.gov.sg/service/sfc/servlet.shepherd/version/download/068IW000003YkZlYAK"
+          },
+          {
+            "code": "EA_OT_PAID_LATE",
+            "severity": "warning",
+            "message": "Overtime \"Overtime (approved in attendance)\" (performed to 15 Oct 2026) must be paid within 14 days after the salary period it was worked in, by 14 Nov 2026; the pay date is 28 Nov 2026.",
+            "source": "https://sso.agc.gov.sg/Act/EmA1968?ProvIds=pr21-",
+            "ref": {
+              "itemId": "attendance:01a18f78-7a80-7883-9cd8-c6147ffed187"
+            }
+          },
+          {
+            "code": "OT_EARLIER_PERIOD_AW",
+            "severity": "warning",
+            "message": "Overtime \"Overtime (approved in attendance)\" is for 15 Oct 2026–15 Oct 2026 and is paid in November 2026, so it is treated as AW of November 2026. If it was payable by the 14th, it is OW of its own month: put it in that month's adjustment instead.",
+            "source": "https://www.cpf.gov.sg/service/sfc/servlet.shepherd/version/download/068IW000003YkZlYAK"
+          }
+        ],
+        "stateAfter": {
+          "owSubjectCents": 561020,
+          "awPayments": [
+            {
+              "payableMonth": "2026-11",
+              "owCents": 281020,
+              "awPayableCents": 6120,
+              "awSubjectCents": 6120
+            }
+          ]
+        }
+      },
+      "inputHash": "9510567de75392c5627f63fbb99054ebe9687585f3fa23bbcfe5f01ae6658a6c",
+      "resultHash": "e4f3919bc54951cdf48ae89497584ffb45657dc8765916128cba62e18072c2aa"
+    },
+    "B": {
+      "input": {
+        "fwl": null,
+        "run": {
+          "id": "01a18f78-7a80-7a1c-ac8e-b7645f9cc7da",
+          "kind": "regular",
+          "month": "2026-11",
+          "payDate": "2026-11-28",
+          "periodEnd": "2026-11-30",
+          "periodStart": "2026-11-01",
+          "offCycleReason": null
+        },
+        "items": [
+          {
+            "id": "01a18f78-7a80-7d63-8c8b-6cd3cb127fa1",
+            "date": null,
+            "days": null,
+            "kind": "overtime",
+            "label": "Undated OT",
+            "source": "manual",
+            "minutes": 60,
+            "cpfLiable": true,
+            "periodEnd": null,
+            "wageClass": null,
+            "amountCents": null,
+            "periodStart": null,
+            "awPayableDate": null,
+            "deductionCategory": null
+          }
+        ],
+        "employee": {
+          "id": "01a18f78-7a80-77c5-83cd-4d7451a7ac5e",
+          "dob": "1991-01-01",
+          "race": ["chinese"],
+          "idMasked": "S****757B",
+          "isMuslim": false,
+          "workPass": null,
+          "isWorkman": false,
+          "legalName": "Mei Tan",
+          "residency": {
+            "status": "SC"
+          },
+          "shgOptedOut": false,
+          "employeeNumber": "E0002"
+        },
+        "employer": {
+          "legalName": "Kopi Kaki Pte. Ltd."
+        },
+        "allowances": [],
+        "employment": {
+          "pattern": [0, 1, 1, 1, 1, 1, 0],
+          "hireDate": "2020-01-01",
+          "jobTitle": "Account Executive",
+          "department": "Sales",
+          "weeklyMinutes": 2400,
+          "lastWorkingDay": null,
+          "cessationReason": null
+        },
+        "monthBefore": null,
+        "compensation": [
+          {
+            "to": null,
+            "from": "2020-01-01",
+            "payBasis": "monthly",
+            "amountCents": 300000
+          }
+        ],
+        "engineVersion": 1,
+        "awRecoveryOpen": [],
+        "cpfStateBefore": {
+          "awPayments": [],
+          "owSubjectCents": 300000
+        },
+        "cpfStateSource": "stored state after the October 2026 payroll (run 4abfe3b8)",
+        "reimbursements": [],
+        "snapshotIssues": [
+          {
+            "code": "YTD_BEFORE_CROWHR_MISSING",
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/what-constitutes-wages-for-cpf-contributions",
+            "message": "Employed since January 2026, but January 2026 to September 2026 were not paid in Crow HR and have no year-to-date opening balance. The AW ceiling counts only the months Crow HR knows. Import the 2026 opening balances in People → Import.",
+            "severity": "warning"
+          }
+        ]
+      },
+      "result": {
+        "engineVersion": 1,
+        "lines": [
+          {
+            "code": "BASIC",
+            "kind": "earning",
+            "category": "basic",
+            "label": "Basic salary",
+            "amountCents": 300000,
+            "wageClass": "OW",
+            "cpfLiable": true,
+            "detail": null,
+            "itemId": null
+          },
+          {
+            "code": "CPF_EMPLOYEE",
+            "kind": "deduction",
+            "category": "cpf_employee",
+            "label": "Employee CPF",
+            "amountCents": 60000,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": "CPF Table 1 (2026), age 55 and below",
+            "itemId": null
+          },
+          {
+            "code": "SHG_CDAC",
+            "kind": "deduction",
+            "category": "shg",
+            "label": "CDAC contribution",
+            "amountCents": 100,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": null,
+            "itemId": null
+          },
+          {
+            "code": "CPF_EMPLOYER",
+            "kind": "employer",
+            "category": "cpf_employer",
+            "label": "Employer CPF",
+            "amountCents": 51000,
+            "wageClass": null,
+            "cpfLiable": false,
+            "detail": null,
+            "itemId": null
+          }
+        ],
+        "totals": {
+          "fwlCents": 0,
+          "netCents": 239900,
+          "nplCents": 0,
+          "shgCents": 100,
+          "awCpfCents": 0,
+          "basicCents": 300000,
+          "grossCents": 300000,
+          "owCpfCents": 300000,
+          "overtimeCents": 0,
+          "additionalCents": 0,
+          "allowancesCents": 0,
+          "netPayableCents": 239900,
+          "sdlUnits1e4Cent": 7500000,
+          "totalWagesCents": 300000,
+          "cpfEmployeeCents": 60000,
+          "cpfEmployerCents": 51000,
+          "employerCostCents": 51750,
+          "cpfAwRecoveredCents": 0,
+          "reimbursementsCents": 0,
+          "otherDeductionsCents": 0,
+          "employeeDeductionsCents": 60100,
+          "cpfEmployeeShareAbsorbedCents": 0
+        },
+        "month": {
+          "owCpfCents": 300000,
+          "awCpfCents": 0,
+          "totalWagesCents": 300000,
+          "cpfTotalCents": 111000,
+          "cpfEmployeeCents": 60000,
+          "cpfEmployerCents": 51000,
+          "shgCents": {
+            "CDAC": 100
+          },
+          "sdlUnits1e4Cent": 7500000
+        },
+        "charged": {
+          "cpfTotalCents": 111000,
+          "cpfEmployeeCents": 60000,
+          "cpfAwTopUpEmployeeCents": 0,
+          "cpfEmployerCents": 51000,
+          "shgCents": {
+            "CDAC": 100
+          },
+          "sdlUnits1e4Cent": 7500000
+        },
+        "cpf": {
+          "residencyCategory": "SC",
+          "ageBand": "AGE_55_AND_BELOW",
+          "ageBandLabel": "55 and below",
+          "rateTableId": "CPF_2026_SC_AND_SPR3",
+          "wageBand": "FULL",
+          "owSubjectCents": 300000,
+          "awSubjectCents": 0,
+          "awNotSubjectCents": 0,
+          "awCeiling": {
+            "basis": "ESTIMATE",
+            "annualOwSubjectCents": 900000,
+            "annualAwCeilingCents": 9300000,
+            "headroomBeforeCents": 9300000,
+            "headroomAfterCents": 9300000
+          },
+          "priorAwShortfallCents": 0,
+          "priorAwExcessCents": 0,
+          "exactTotal": "111000",
+          "exactEmployee": "60000"
+        },
+        "shgFunds": ["CDAC"],
+        "overtime": {
+          "minutes": 60,
+          "periods": []
+        },
+        "awTopUp": null,
+        "hourly": null,
+        "rules": [
+          {
+            "family": "MOM incomplete month",
+            "id": "monthly gross / working days × days worked",
+            "effectiveFrom": "2025-01-01",
+            "effectiveTo": null,
+            "source": "https://www.mom.gov.sg/employment-practices/salary/monthly-and-daily-salary"
+          },
+          {
+            "family": "CPF rate table 1",
+            "id": "CPF_2026_SC_AND_SPR3",
+            "effectiveFrom": "2026-01-01",
+            "effectiveTo": "2027-01-01",
+            "source": "https://www.cpf.gov.sg/content/dam/web/employer/employer-obligations/documents/CPFcontributionratesfrom1Jan2026.pdf"
+          },
+          {
+            "family": "CPF OW ceiling",
+            "id": "S$8,000.00",
+            "effectiveFrom": "2026-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/content/dam/web/employer/employer-obligations/documents/CPFcontributionratesfrom1Jan2026.pdf"
+          },
+          {
+            "family": "CPF Annual Salary Ceiling",
+            "id": "S$102,000.00",
+            "effectiveFrom": "2016-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/service/article/what-is-the-ordinary-wage-ow-ceiling"
+          },
+          {
+            "family": "CDAC table",
+            "id": "CDAC 2025-01-01",
+            "effectiveFrom": "2025-01-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/contributions-to-self-help-groups"
+          },
+          {
+            "family": "SDL",
+            "id": "0.25% (min $2, max $11.25)",
+            "effectiveFrom": "2026-07-01",
+            "effectiveTo": null,
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/skills-development-levy"
+          }
+        ],
+        "working": [
+          {
+            "section": "basic",
+            "code": "BASIC_FULL_MONTH",
+            "text": "Full month at S$3,000.00: no pro-ration."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_PART4",
+            "text": "Non-workman with basic $3,000.00 > $2,600.00 → not covered by Part 4."
+          },
+          {
+            "section": "overtime",
+            "code": "EA_OT_NOT_STATUTORY",
+            "text": "No statutory overtime entitlement; any overtime pay is contractual (company policy)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_YTD_SOURCE",
+            "text": "Year-to-date CPF state before November 2026: stored state after the October 2026 payroll (run 4abfe3b8)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_RATE_TABLE",
+            "text": "Nov 2026: Singapore Citizen; age band 55 and below → CPF_2026_SC_AND_SPR3 (CPF Table 1)."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_OW_CEILING",
+            "text": "OW $3,000.00 is within the OW ceiling $8,000.00 → OW subject to CPF $3,000.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_AW_CEILING",
+            "text": "AW ceiling (estimate): $102,000.00 − $9,000.00 estimated OW subject for 2026 ($3,000.00 earlier + $3,000.00 this month + 1 × $3,000.00 projected) = $93,000.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_WAGE_BAND",
+            "text": "Total wages for the month before ceilings $3,000.00: > $750 → full rates."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_TOTAL",
+            "text": "Total = 37% × $3,000.00 = $1,110.00 → rounded to the nearest dollar $1,110.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_EMPLOYEE",
+            "text": "Employee = 20% × $3,000.00 = $600.00 → rounded down to $600.00."
+          },
+          {
+            "section": "cpf",
+            "code": "CPF_EMPLOYER",
+            "text": "Employer = total − employee = $1,110.00 − $600.00 = $510.00."
+          },
+          {
+            "section": "shg",
+            "code": "SHG_RACE_FUND",
+            "text": "Chinese, Singapore Citizen → CDAC."
+          },
+          {
+            "section": "shg",
+            "code": "SHG_TABLE",
+            "text": "CDAC: total wages $3,000.00 → band up to $3,500.00 → $1.00."
+          },
+          {
+            "section": "sdl",
+            "code": "SDL_EMPLOYEE",
+            "text": "SDL = 0.25% × $3,000.00 = $7.50 (exact; rounded only in the employer total)."
+          },
+          {
+            "section": "deductions",
+            "code": "EA_OVERALL_CAP",
+            "text": "Deductions counted toward the 50% limit (EA s 32: all but absence, advances, loans, unearned benefits, overpaid salary and co-operative payments; employee CPF and SHG included): $601.00 of $1,500.00."
+          }
+        ],
+        "issues": [
+          {
+            "code": "OT_NOT_STATUTORY",
+            "severity": "blocking",
+            "message": "Overtime \"Undated OT\": the employee is not covered by Part 4 of the Employment Act, so there is no statutory OT rate. Enter the contractual OT amount on the item.",
+            "source": "https://www.mom.gov.sg/employment-practices/employment-act/who-is-covered",
+            "ref": {
+              "itemId": "01a18f78-7a80-7d63-8c8b-6cd3cb127fa1"
+            }
+          },
+          {
+            "code": "YTD_BEFORE_CROWHR_MISSING",
+            "severity": "warning",
+            "message": "Employed since January 2026, but January 2026 to September 2026 were not paid in Crow HR and have no year-to-date opening balance. The AW ceiling counts only the months Crow HR knows. Import the 2026 opening balances in People → Import.",
+            "source": "https://www.cpf.gov.sg/employer/employer-obligations/what-constitutes-wages-for-cpf-contributions"
+          }
+        ],
+        "stateAfter": {
+          "owSubjectCents": 600000,
+          "awPayments": []
+        }
+      },
+      "inputHash": "eea583e0c6ab24d1f022208b6bf667dd675766dfe0ae4b8960c5c24011f0a315",
+      "resultHash": "162a10173a1741ac14787f58b24e3d0ffb9af6b65f4e30ea807ee5a57cde215d"
+    }
+  }
+}

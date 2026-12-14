@@ -85,7 +85,11 @@ Check that the restored owner can sign in, read a known uploaded file and retrie
 
 ## Restore
 
-Restore replaces the database, uploaded files and key with the backup. It first extracts and verifies every checksum, and refuses archives made by a newer Crow HR, before changing anything. The database is restored in a single transaction: if it fails, nothing changed. During the restore the site answers "Restoring backup" (503) and background jobs pause; afterwards the app restarts itself.
+Restore replaces the database, uploaded files and key with the backup. It first extracts and verifies every checksum, and refuses archives made by a newer Crow HR, before changing anything. It then takes the site offline and waits until every running app process has stopped taking requests and finished the work it had in progress (a running email batch or backup, for example; up to two minutes). Only then does it touch the database. If the app does not stop in time, nothing has changed and the restore says so. The database is restored in a single transaction: if it fails, nothing changed. During the restore the site answers "Restoring backup" (503) and background jobs pause.
+
+The app process that was running during a restore never serves again: once the restore is over it exits, and the container's restart policy (`restart: unless-stopped` in the shipped `docker-compose.yml`) starts a fresh one that reads the restored key and data. If you run Crow HR without a restart policy, start the app again yourself.
+
+From the moment the database is replaced, the restore deletes nothing until every step has finished. The restored files, a copy of the database and key from the backup, and your previous uploaded files stay in hidden folders (`/backups/.restore-…`, `/data/.files.restore-…` and `/data/.files.before-restore-…` in the container) until the files, key and database upgrade have all been installed. Only then are they removed.
 
 Onto a new machine (or after `docker compose down -v`):
 
@@ -100,6 +104,24 @@ docker compose ps               # app restarts and becomes healthy
 The commands show an encrypted archive. For a plain archive, use `.tar.gz` in both commands. Using `exec … cat` gives the app's user ownership of the imported file so the restore process can read it.
 
 Over an install that already has data, add `--force`; without it the restore stops and explains. Encrypted archives need `BACKUP_PASSPHRASE` in `.env` or `--passphrase-file <file>`.
+
+`docker compose run --rm app crowhr restore /backups/<file>` (a separate container) works too: it cannot restart the app container that is already running, but the running app steps aside by itself during the restore and restarts through its restart policy when the restore is over. If the app is stuck and never stops, or uses a different data volume and so cannot see the restore, the restore gives up after two minutes and changes nothing. Stop the app first (`docker compose stop app`), restore, then `docker compose up -d`.
+
+### If a restore is interrupted
+
+The restore process can stop part-way: the container is killed, the disk fills, a file cannot be moved, or the database upgrade after the restore fails. The restore records how far it got, and **the app stays offline** instead of serving a half-restored system. It answers "A backup restore stopped while …" (503) and logs the same. Restarting the app does not clear this.
+
+Nothing is deleted. Fix the cause (the restore printed it, and `docker compose logs app` shows it), then finish the restore from the copies it kept:
+
+```sh
+docker compose exec app crowhr restore --resume
+```
+
+`--resume` carries on from the recorded step and is safe to run again if it fails again. A restore that stopped while it was still waiting for the app had changed nothing, so there is nothing to resume: `--resume` discards it, and you run the restore again (the checks for existing data and `--force` then apply again). If the swap of the files folder was cut in half, it finishes the swap. Once it succeeds, the app starts serving the restored data (within a few seconds).
+
+To start over instead, run the original restore again with `--force`. The earlier attempt stays recorded until the new one has replaced the database: if the new one stops while it is still waiting for the app, or the database refuses it, the app stays offline and `--resume` still finishes the earlier restore. The earlier attempt's hidden folders are never deleted for you; delete them yourself once you have checked the result.
+
+A restore that loses its database connection while it runs (a database restart, a network failure) stops without touching the restore marker or any saved copy, because another restore may already own them. Check `docker compose logs app`; if the app stays offline, `crowhr restore --resume` or a new restore with `--force` takes it from there.
 
 ## Lost the data volume (key gone, database intact)
 

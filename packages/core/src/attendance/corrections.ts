@@ -6,7 +6,7 @@ import { attendancePunches } from "../db/schema/attendance.ts";
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
-import { approvedCovering, correctionLockedError } from "./locks.ts";
+import { approvedCovering, canonicalId, correctionLockedError, lockEmployeeAttendance } from "./locks.ts";
 import { loadPunch, workDateFor } from "./punch.ts";
 import { loadAttendanceSettings } from "./settings.ts";
 import { reopenLocked } from "./timesheet-approval.ts";
@@ -71,7 +71,7 @@ async function guardLock(
 }
 
 function assertNotSelf(actor: CorrectionActor, employeeId: string) {
-  if (actor.employeeId && actor.employeeId === employeeId) {
+  if (actor.employeeId && canonicalId(actor.employeeId) === canonicalId(employeeId)) {
     throw new AppError(
       "self_change_requires_approval",
       "You can't correct your own timesheet. Ask your manager or HR to make the change.",
@@ -86,8 +86,11 @@ export async function addCorrection(
   input: z.output<typeof correctionInput>,
   opts: CorrectionOptions = { canReopen: false },
 ) {
-  await grant.assertEmployee(input.employeeId, "employee");
-  assertNotSelf(actor, input.employeeId);
+  // The ID in its canonical spelling before anything is decided on it (scope, self-correction, the
+  // lock): `z.uuid()` accepts capitals, and a capitalised own ID must not slip past either check.
+  const employeeId = canonicalId(input.employeeId);
+  await grant.assertEmployee(employeeId, "employee");
+  assertNotSelf(actor, employeeId);
   const at = new Date(input.time);
   const now = deps.clock.now();
   if (at.getTime() > now.getTime() + 60_000) {
@@ -96,15 +99,18 @@ export async function addCorrection(
     });
   }
   return deps.db.transaction(async (tx) => {
+    // Before the day is worked out, a reopen or the audit log: a claim being made or approved on
+    // this employee's timesheet finishes first and sees none of this, or sees all of it.
+    await lockEmployeeAttendance(tx, actor.orgId, employeeId);
     const id = deps.ids.newId();
-    const workDate = await workDateFor(tx, actor.orgId, input.employeeId, input.kind, at);
-    await guardLock(tx, deps, actor, { ...input, workDate }, opts);
+    const workDate = await workDateFor(tx, actor.orgId, employeeId, input.kind, at);
+    await guardLock(tx, deps, actor, { ...input, employeeId, workDate }, opts);
     const [row] = await tx
       .insert(attendancePunches)
       .values({
         id,
         orgId: actor.orgId,
-        employeeId: input.employeeId,
+        employeeId,
         kind: input.kind,
         idempotencyKey: `correction:${id}`,
         source: "correction",
@@ -124,7 +130,7 @@ export async function addCorrection(
       action: "attendance.correction_added",
       targetType: "attendance_punch",
       targetId: id,
-      meta: { employeeId: input.employeeId, kind: input.kind, time: at.toISOString(), workDate, reason: input.reason },
+      meta: { employeeId, kind: input.kind, time: at.toISOString(), workDate, reason: input.reason },
     });
     if (!row) throw new Error("correction insert returned nothing");
     return row;
@@ -145,6 +151,7 @@ export async function voidPunch(
   await grant.assertEmployee(found.employeeId, "punch");
   assertNotSelf(actor, found.employeeId);
   return deps.db.transaction(async (tx) => {
+    await lockEmployeeAttendance(tx, actor.orgId, found.employeeId);
     const punch = await loadPunch(tx, actor.orgId, punchId);
     if (punch.voidedAt) throw new AppError("conflict", "This punch is already voided. Nothing was changed.");
     await guardLock(

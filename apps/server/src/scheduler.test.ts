@@ -66,4 +66,42 @@ describe("interval scheduler", () => {
     expect(tick).toHaveBeenCalledTimes(2);
     await scheduler.stop();
   });
+
+  it("drain() waits for the sweep in flight and nothing new starts while paused", async () => {
+    let release: () => void = () => undefined;
+    const tick = vi.fn(
+      () =>
+        new Promise<TickReport>((resolve) => {
+          release = () => resolve(report());
+        }),
+    );
+    let paused = false;
+    const job = vi.fn(async () => undefined);
+    const scheduler = createIntervalScheduler({
+      deps,
+      tick,
+      intervalMs: 1_000,
+      isPaused: () => paused,
+      jobs: [{ name: "backup", run: job }],
+    });
+    await scheduler.drain(); // nothing running yet
+    scheduler.start();
+    paused = true; // a restore published its marker while the sweep runs
+    let drained = false;
+    const draining = scheduler.drain().then(() => {
+      drained = true;
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(drained).toBe(false);
+    release();
+    await draining;
+    expect(job).toHaveBeenCalledTimes(1); // the host job of that beat finished too
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(tick).toHaveBeenCalledTimes(1); // paused: no new beat started
+    paused = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(tick).toHaveBeenCalledTimes(2);
+    release();
+    await scheduler.stop();
+  });
 });

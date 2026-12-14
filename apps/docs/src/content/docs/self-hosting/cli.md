@@ -31,14 +31,16 @@ Writes a backup archive (database dump, uploaded files and the encryption key) t
 
 ```sh
 crowhr restore <file> [--force] [--secrets-only] [--passphrase-file <file>] [--no-restart]
+crowhr restore --resume [--no-restart]
 ```
 
-Restores a backup archive. It verifies every checksum and refuses archives made by a newer Crow HR before changing anything, then restores the database in one transaction.
+Restores a backup archive. It verifies every checksum and refuses archives made by a newer Crow HR before changing anything. It then waits until every running app process has stopped taking requests and finished its background work, restores the database in one transaction, installs the files and key, and runs migrations. It keeps the previous files and the saved copies until all of that has finished.
 
 - `--force` is required when the database already has data.
 - `--secrets-only` restores just the encryption key, after losing the data volume while the database survived.
 - `--passphrase-file` reads the passphrase for an encrypted archive (otherwise `BACKUP_PASSPHRASE` is used).
-- `--no-restart` skips restarting the app afterwards. Inside the container the app restarts itself; elsewhere the command tells you to restart it.
+- `--resume` finishes a restore that stopped part-way (the app stays offline until you do). It takes no file. See [interrupted restores](/docs/self-hosting/backups/#if-a-restore-is-interrupted).
+- `--no-restart` only skips the signal this command sends to the app's main process after the restore. It does not keep the app running: whether or not you pass it, the app process that was running during the restore exits on its own once the restore is over (it must not serve again with the old key and data), and the container's restart policy starts it again. Without a restart policy, start it with `docker compose up -d`. The flag is kept so existing scripts keep working.
 
 ## Database
 

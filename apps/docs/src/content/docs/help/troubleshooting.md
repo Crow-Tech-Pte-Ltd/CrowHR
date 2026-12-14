@@ -54,8 +54,10 @@ A run's issues are written out in words. The rule ID below (such as `EA_FINAL_PA
 | Issue code or symptom | What to do |
 | --- | --- |
 | Run cannot be submitted: company profile | Add UEN, CSN and address in Settings → Company. |
-| `409` "recompute the run" on submit | Records or items changed after computing. Recompute, review, submit again. |
-| `OT_NOT_STATUTORY` | The employee is not covered by Part 4 of the Employment Act (basic pay above the limit, or flagged as a manager or executive on the Job tab). Choose **Enter the overtime amount** on the issue and enter the contractual amount. |
+| `409` "recompute the run" on submit | Records or items changed after computing, or another run of the same month was approved since (it changes CPF ceilings and the month's SDL). Recompute, review, submit again. |
+| `409` "waiting for approval" on submit | Another run of the month for some of the same employees is waiting. Have it approved or rejected first, then recompute and submit this one. |
+| `409` on approving a run: "withdraw it to draft, recompute it" | Another run of the month was approved or changed after this one was computed, so its CPF or SDL is out of date. Withdraw the run, recompute it, submit it again. |
+| `OT_NOT_STATUTORY` | The employee is not covered by Part 4 of the Employment Act (basic pay above the limit, not covered by the Act, or flagged as a manager or executive on the Job tab). For overtime from attendance this is judged on the day it was worked, so it can differ from the employee's pay or role now. Choose **Enter the overtime amount** on the issue and enter the contractual amount. |
 | `PH_GROSS_RATE_REQUIRED` | A public holiday falls on the employee's off day and is paid as an extra day's gross pay. Classify the allowances it names in **Payroll → Allowance treatment**, or, for hourly or rostered staff, choose **Enter holiday pay** and enter the day's gross pay. |
 | `ALLOWANCE_GROSS_RATE_UNSET` | A warning: an allowance paid in the run has no answer for the gross rate of pay. Set it in **Payroll → Allowance treatment** before a holiday on an off day or an encashment request needs it. |
 | `YTD_BEFORE_CROWHR_MISSING` | Import [YTD opening balances](/docs/people/importing/#year-to-date-opening-balances) for months paid before Crow HR. |

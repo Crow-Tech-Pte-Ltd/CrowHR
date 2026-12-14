@@ -1,10 +1,15 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, getTableName } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDb, type TestDb } from "../../testing/index.ts";
+import { clientAs, createTestDb, createTestDeps, seedMember, type TestDb } from "../../testing/index.ts";
 import { decideRun, type PayrollHttp, payrollHttp } from "../../testing/payroll-http.ts";
+import { createApp } from "../app.ts";
 import { auditEvents } from "../db/schema/audit.ts";
 import { notifications } from "../db/schema/notifications.ts";
+import { companyProfiles } from "../db/schema/organisation.ts";
+import { organisations } from "../db/schema/organisations.ts";
 import { approvalRequests, approvalTasks } from "../db/schema/workflows.ts";
+import { seedCompany } from "../testing/payroll-harness.ts";
 
 /**
  * Review finding #22: payroll state changes are conditional (UPDATE … WHERE status = expected), so
@@ -39,6 +44,76 @@ function holdTransactions(n: number) {
     return original.apply(db, args);
   };
   return restore;
+}
+
+/**
+ * Records, for every top-level transaction, the statements it issues in order: "lock" for a
+ * `pg_advisory_xact_lock`, `select:`/`insert:`/`update:`/`delete:` and the table for the others. PGlite
+ * serialises transactions, so the barrier tests alone pass without any lock; this shows where the lock
+ * is taken relative to the reads and writes it has to guard.
+ */
+function recordStatements() {
+  const db = p.co.h.deps.db as unknown as {
+    transaction: (cb: (tx: object) => Promise<unknown>, ...rest: unknown[]) => Promise<unknown>;
+  };
+  const original = db.transaction;
+  const transactions: string[][] = [];
+  const nameOf = (table: unknown) => {
+    try {
+      return getTableName(table as never);
+    } catch {
+      return "?";
+    }
+  };
+  const recording = (tx: Record<string, unknown>, log: string[]) =>
+    new Proxy(tx, {
+      get(target, prop) {
+        const value = target[prop as string];
+        if (typeof value !== "function") return value;
+        const fn = value as (...args: unknown[]) => unknown;
+        if (prop === "execute")
+          return (query: Parameters<PgDialect["sqlToQuery"]>[0]) => {
+            log.push(/pg_advisory_xact_lock/.test(new PgDialect().sqlToQuery(query).sql) ? "lock" : "execute");
+            return fn.call(target, query);
+          };
+        if (prop === "select" || prop === "selectDistinct")
+          return (...args: unknown[]) => {
+            const builder = fn.apply(target, args) as Record<string, unknown>;
+            return new Proxy(builder, {
+              get(b, key) {
+                const member = b[key as string];
+                if (key !== "from") return typeof member === "function" ? (member as () => unknown).bind(b) : member;
+                return (table: unknown) => {
+                  log.push(`select:${nameOf(table)}`);
+                  return (member as (t: unknown) => unknown).call(b, table);
+                };
+              },
+            });
+          };
+        if (prop === "insert" || prop === "update" || prop === "delete")
+          return (table: unknown) => {
+            log.push(`${String(prop)}:${nameOf(table)}`);
+            return fn.call(target, table);
+          };
+        return fn.bind(target);
+      },
+    });
+  db.transaction = (cb, ...rest) =>
+    original.call(
+      db,
+      (tx: object) => {
+        const log: string[] = [];
+        transactions.push(log);
+        return cb(recording(tx as Record<string, unknown>, log));
+      },
+      ...rest,
+    );
+  return {
+    transactions,
+    stop: () => {
+      db.transaction = original;
+    },
+  };
 }
 
 async function newRun(): Promise<string> {
@@ -351,6 +426,260 @@ describe("concurrent payroll transitions", () => {
     expect((await p.admin.post(`${api}/runs/${bonus.id}/submit`)).status).toBe(409); // stale: recompute first
     await p.ok(p.admin.post(`${api}/runs/${bonus.id}/compute`));
     await p.ok(p.admin.post(`${api}/runs/${bonus.id}/submit`));
+  });
+
+  // Finding P1: the same-month review exclusion held only when the runs were submitted one after
+  // the other. Both submissions read "nothing else is waiting" before either committed.
+  describe("two bonus runs of one employee and month", () => {
+    type Totals = {
+      cpfEmployeeCents: number;
+      cpfTotalChargedCents: number;
+      netPayableCents: number;
+      sdlChargedCents: number;
+      employerCostCents: number;
+    };
+    const totalsOf = async (id: string): Promise<Totals> =>
+      (await p.ok<{ run: { totals: Totals } }>(p.admin.get(`${api}/runs/${id}`))).run.totals;
+    const sum = (rows: Totals[]): Totals => ({
+      cpfEmployeeCents: rows.reduce((s, r) => s + r.cpfEmployeeCents, 0),
+      cpfTotalChargedCents: rows.reduce((s, r) => s + r.cpfTotalChargedCents, 0),
+      netPayableCents: rows.reduce((s, r) => s + r.netPayableCents, 0),
+      sdlChargedCents: rows.reduce((s, r) => s + r.sdlChargedCents, 0),
+      employerCostCents: rows.reduce((s, r) => s + r.employerCostCents, 0),
+    });
+
+    /** A computed S$600 bonus run for A in `month`. */
+    async function bonusRun(month: string, amountCents = 60_000): Promise<string> {
+      const run = await p.ok<{ id: string }>(
+        p.admin.post(`${api}/runs`, {
+          kind: "off_cycle",
+          offCycleReason: "bonus",
+          month,
+          employeeIds: [p.co.e.A],
+          payDate: `${month}-25`,
+        }),
+        201,
+      );
+      await p.ok(
+        p.admin.post(`${api}/runs/${run.id}/items`, {
+          employeeId: p.co.e.A,
+          kind: "bonus",
+          label: "Bonus",
+          amountCents,
+          wageClass: "AW",
+          awPayableDate: `${month}-15`,
+        }),
+        201,
+      );
+      await p.ok(p.admin.post(`${api}/runs/${run.id}/compute`));
+      return run.id;
+    }
+
+    /** Whatever order the two were submitted in, the loser is recomputed after the winner is approved. */
+    async function finish(winner: string, loser: string): Promise<Totals> {
+      await p.ok(decideRun(p.owner, winner, "approved"));
+      const stale = await p.admin.post(`${api}/runs/${loser}/submit`);
+      expect(stale.status).toBe(409);
+      await p.ok(p.admin.post(`${api}/runs/${loser}/compute`));
+      await p.ok(p.admin.post(`${api}/runs/${loser}/submit`));
+      await p.ok(decideRun(p.owner, loser, "approved"));
+      return sum([await totalsOf(winner), await totalsOf(loser)]);
+    }
+
+    it("sequential control: the second run is recomputed with the first's CPF", async () => {
+      const first = await bonusRun("2029-01");
+      const second = await bonusRun("2029-01");
+      await p.ok(p.admin.post(`${api}/runs/${first}/submit`));
+      const waiting = await p.admin.post(`${api}/runs/${second}/submit`);
+      expect(waiting.status).toBe(409);
+      expect(((await waiting.json()) as { error: { message: string } }).error.message).toMatch(/waiting for approval/);
+      const total = await finish(first, second);
+      // Two S$600 AW payments on top of nothing else in the month: employee 20% each = S$120 + S$120.
+      expect(total.cpfEmployeeCents).toBe(24_000);
+      expect(total.cpfTotalChargedCents).toBe(2 * 60_000 * 0.37);
+    });
+
+    it("submitted at once: exactly one enters review, and the totals match the sequential control", async () => {
+      const control = await bonusRun("2029-02");
+      const controlSecond = await bonusRun("2029-02");
+      await p.ok(p.admin.post(`${api}/runs/${control}/submit`));
+      const sequential = await finish(control, controlSecond);
+
+      const a = await bonusRun("2029-03");
+      const b = await bonusRun("2029-03");
+      const done = holdTransactions(2);
+      const results = await Promise.all([
+        p.admin.post(`${api}/runs/${a}/submit`),
+        p.admin.post(`${api}/runs/${b}/submit`),
+      ]);
+      done();
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const lost = results.find((r) => r.status === 409) as Response;
+      expect(((await lost.json()) as { error: { message: string } }).error.message).toMatch(/waiting for approval/);
+      const [winner, loser] = results[0]?.status === 200 ? [a, b] : [b, a];
+      expect((await runOf(winner)).status).toBe("in_review");
+      expect((await runOf(loser)).status).toBe("draft");
+      expect(await finish(winner, loser)).toEqual(sequential);
+    });
+
+    it("a submission racing the other run's approval is refused too", async () => {
+      const a = await bonusRun("2029-04");
+      const b = await bonusRun("2029-04");
+      await p.ok(p.admin.post(`${api}/runs/${a}/submit`));
+      const task = await pendingTask(a);
+      const done = holdTransactions(2);
+      const [approval, submission] = await Promise.all([
+        p.owner.post(`/api/v1/approvals/tasks/${task}/decision`, { decision: "approve" }),
+        p.admin.post(`${api}/runs/${b}/submit`),
+      ]);
+      done();
+      expect(approval.status).toBe(200);
+      // Either it saw A still waiting, or A approved and its own figures are stale: never in review.
+      expect(submission.status).toBe(409);
+      expect((await runOf(b)).status).toBe("draft");
+    });
+
+    it("returning an approved run to draft while another run of the month is submitted: never both", async () => {
+      const approved = await bonusRun("2029-07");
+      await p.ok(p.admin.post(`${api}/runs/${approved}/submit`));
+      await p.ok(decideRun(p.owner, approved, "approved"));
+      // Computed on top of the approved run's CPF.
+      const next = await bonusRun("2029-07");
+      const done = holdTransactions(2);
+      const [submitted, returned] = await Promise.all([
+        p.admin.post(`${api}/runs/${next}/submit`),
+        p.admin.post(`${api}/runs/${approved}/return-to-draft`, { reason: "Correct bank details" }),
+      ]);
+      done();
+      expect([submitted.status, returned.status].filter((s) => s === 200)).toHaveLength(1);
+      expect([submitted.status, returned.status].filter((s) => s === 409)).toHaveLength(1);
+      // The run that is left waiting never rests on figures of a run that is no longer approved.
+      expect([await runOf(next).then((r) => r.status), await runOf(approved).then((r) => r.status)]).toEqual(
+        submitted.status === 200 ? ["in_review", "approved"] : ["draft", "draft"],
+      );
+    });
+
+    describe("where the month lock is taken", () => {
+      /** The statements of the one transaction that took the lock. */
+      const lockedTransaction = (transactions: string[][]) => {
+        const locked = transactions.filter((log) => log.includes("lock"));
+        expect(locked).toHaveLength(1);
+        return locked[0] as string[];
+      };
+
+      it("submit: first statement of its transaction, before the same-month check and the freshness reads", async () => {
+        const id = await bonusRun("2029-08");
+        const recorded = recordStatements();
+        try {
+          await p.ok(p.admin.post(`${api}/runs/${id}/submit`));
+        } finally {
+          recorded.stop();
+        }
+        const log = lockedTransaction(recorded.transactions);
+        expect(log.indexOf("lock")).toBe(0);
+        // The same-month review check and the freshness check (feed reservations, payslips, employees)
+        // all read after it, and the run is written last.
+        expect(log.slice(1)).toEqual(
+          expect.arrayContaining(["select:payroll_runs", "select:payroll_feed_reservations"]),
+        );
+        expect(log.indexOf("update:payroll_runs")).toBeGreaterThan(log.indexOf("select:payroll_feed_reservations"));
+      });
+
+      it("approve: before the month's other runs are re-checked and before the run is approved", async () => {
+        const id = await bonusRun("2029-09");
+        await p.ok(p.admin.post(`${api}/runs/${id}/submit`));
+        const recorded = recordStatements();
+        try {
+          await p.ok(decideRun(p.owner, id, "approved"));
+        } finally {
+          recorded.stop();
+        }
+        const log = lockedTransaction(recorded.transactions);
+        const lock = log.indexOf("lock");
+        // The decision's own bookkeeping comes first; nothing that reads the month's payslips or writes
+        // the run does.
+        expect(log.slice(0, lock)).not.toContain("select:payroll_payslips");
+        expect(log.slice(0, lock)).not.toContain("update:payroll_runs");
+        const after = log.slice(lock + 1);
+        expect(after.indexOf("select:payroll_payslips")).toBeGreaterThanOrEqual(0);
+        expect(after.indexOf("select:payroll_payslips")).toBeLessThan(after.indexOf("update:payroll_runs"));
+      });
+
+      it("return to draft: first statement of its transaction, before the dependent-run re-check and the write", async () => {
+        const id = await bonusRun("2029-10");
+        await p.ok(p.admin.post(`${api}/runs/${id}/submit`));
+        await p.ok(decideRun(p.owner, id, "approved"));
+        const recorded = recordStatements();
+        try {
+          await p.ok(p.admin.post(`${api}/runs/${id}/return-to-draft`, { reason: "Correct bank details" }));
+        } finally {
+          recorded.stop();
+        }
+        const log = lockedTransaction(recorded.transactions);
+        expect(log.indexOf("lock")).toBe(0);
+        expect(log.indexOf("select:payroll_runs")).toBeGreaterThan(0);
+        expect(log.indexOf("update:payroll_runs")).toBeGreaterThan(log.indexOf("select:payroll_runs"));
+      });
+    });
+
+    it("different months and different organisations don't wait for each other", async () => {
+      const march = await bonusRun("2029-05");
+      const april = await bonusRun("2029-06");
+      // Another organisation in the same database, with its own bonus run for the same month. The
+      // harness gives every company the same UEN, so this one's moves aside first.
+      await t.db.update(companyProfiles).set({ uen: "201900001A" }).where(eq(companyProfiles.orgId, p.co.h.orgId));
+      await t.db.update(organisations).set({ uen: "201900001A" }).where(eq(organisations.id, p.co.h.orgId));
+      const elsewhereCo = await seedCompany(
+        createTestDeps(t.db),
+        [
+          {
+            key: "A",
+            name: "Chua Beng Huat",
+            dob: "1988-02-02",
+            residency: "citizen",
+            hireDate: "2019-01-07",
+            basicCents: 400_000,
+          },
+        ],
+        { slug: "other-org", orgName: "Other Pte. Ltd." },
+      );
+      const otherApp = createApp(elsewhereCo.h.deps);
+      const otherAdmin = await clientAs(
+        otherApp,
+        elsewhereCo.h.deps,
+        await seedMember(elsewhereCo.h.deps, elsewhereCo.h.orgId, { roles: ["payroll_admin"] }),
+      );
+      const elsewhere = await p.ok<{ id: string }>(
+        otherAdmin.post(`${api}/runs`, {
+          kind: "off_cycle",
+          offCycleReason: "bonus",
+          month: "2029-05",
+          employeeIds: [elsewhereCo.e.A],
+          payDate: "2029-05-25",
+        }),
+        201,
+      );
+      await p.ok(
+        otherAdmin.post(`${api}/runs/${elsewhere.id}/items`, {
+          employeeId: elsewhereCo.e.A,
+          kind: "bonus",
+          label: "Bonus",
+          amountCents: 60_000,
+          wageClass: "AW",
+          awPayableDate: "2029-05-15",
+        }),
+        201,
+      );
+      await p.ok(otherAdmin.post(`${api}/runs/${elsewhere.id}/compute`));
+      const done = holdTransactions(3);
+      const results = await Promise.all([
+        p.admin.post(`${api}/runs/${march}/submit`),
+        p.admin.post(`${api}/runs/${april}/submit`),
+        otherAdmin.post(`${api}/runs/${elsewhere.id}/submit`),
+      ]);
+      done();
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    });
   });
 
   it("reopen twice: one adjustment, one 409", async () => {

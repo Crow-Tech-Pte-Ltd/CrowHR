@@ -1,5 +1,6 @@
 import { deflateSync } from "node:zlib";
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
 import { E2E, uiSignInOk, untilDecided } from "./fixtures.ts";
 
 /**
@@ -13,15 +14,30 @@ import { E2E, uiSignInOk, untilDecided } from "./fixtures.ts";
 const SHOTS = process.env.CLAIMS_SHOTS_DIR;
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
+const NARROW = { width: 360, height: 780 };
 
 async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/ws6-${name}.png`, fullPage: true, animations: "disabled" });
 }
 
+/** Axe (WCAG 2.x A and AA, colour contrast included) over the page as it stands, in light then dark. */
+async function axeBothThemes(page: Page) {
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(
+      results.violations.map((v) => `${scheme} ${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`),
+      "axe violations",
+    ).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
 async function signedIn(browser: Browser, email: string, viewport = DESKTOP): Promise<Page> {
   const context = await browser.newContext({
     viewport,
-    ...(viewport === PHONE ? { isMobile: true, hasTouch: true } : {}),
+    ...(viewport === PHONE || viewport === NARROW ? { isMobile: true, hasTouch: true } : {}),
   });
   const page = await context.newPage();
   await uiSignInOk(page, email);
@@ -272,6 +288,18 @@ test("screens: claims admin, mark paid outside payroll, settings, phone list", a
   const taxiRow = owner.getByRole("row").filter({ hasText: "Farah Hassan" });
   await expect(taxiRow).toBeVisible();
   await taxiRow.getByRole("checkbox").click();
+  // The selection follows the result set: a search that hides the ticked claim drops it, so the
+  // button and the payment dialog never describe claims the table no longer shows.
+  await expect(owner.getByTestId("mark-paid")).toHaveText("Mark 1 paid");
+  await owner.getByLabel("Search claims").fill("Ahmad");
+  await expect(owner.getByRole("row").filter({ hasText: "Farah Hassan" })).toHaveCount(0);
+  await expect(owner.getByTestId("mark-paid")).toBeDisabled();
+  await expect(owner.getByTestId("mark-paid")).toHaveText("Mark paid");
+  await owner.getByLabel("Search claims").fill("");
+  await expect(taxiRow).toBeVisible();
+  await expect(taxiRow.getByRole("checkbox")).not.toBeChecked();
+  await taxiRow.getByRole("checkbox").click();
+  await expect(owner.getByTestId("mark-paid")).toHaveText("Mark 1 paid");
   await owner.getByTestId("mark-paid").click();
   await owner.getByLabel("Payment reference").fill("FAST 31 Oct");
   await shot(owner, "mark-paid-1440");
@@ -279,6 +307,29 @@ test("screens: claims admin, mark paid outside payroll, settings, phone list", a
   await expect(owner.getByText("1 claim marked paid")).toBeVisible();
   await owner.goto("/claims/admin?status=all");
   await expect(owner.getByRole("row").filter({ hasText: "FAST 31 Oct" })).toBeVisible();
+  // Sorting is the server's, over the whole list. Amount orders every claim (largest first on the
+  // first click) and keeps the order in the address; a column the list API can't sort by has no
+  // sort button, rather than one that sorts only the rows on this page.
+  const amounts = async () =>
+    (await owner.locator("tbody tr[data-row]").allInnerTexts()).map((text) =>
+      Number(/S\$([\d,]+\.\d{2})/.exec(text)?.[1]?.replace(/,/g, "")),
+    );
+  const amountHeader = owner.getByRole("columnheader", { name: "Amount" });
+  await expect(owner.getByRole("columnheader", { name: "Employee" }).getByRole("button")).toHaveCount(0);
+  await amountHeader.getByRole("button").click();
+  await expect(owner).toHaveURL(/sort=-totalCents/);
+  await expect(amountHeader).toHaveAttribute("aria-sort", "descending");
+  await expect.poll(async () => (await amounts()).length).toBeGreaterThan(2);
+  await expect
+    .poll(async () => (await amounts()).every((a, i, all) => i === 0 || (all[i - 1] as number) >= a))
+    .toBe(true);
+  await amountHeader.getByRole("button").click();
+  await expect(owner).toHaveURL(/sort=totalCents(&|$)/);
+  await expect(amountHeader).toHaveAttribute("aria-sort", "ascending");
+  await expect
+    .poll(async () => (await amounts()).every((a, i, all) => i === 0 || (all[i - 1] as number) <= a))
+    .toBe(true);
+  await owner.goto("/claims/admin?status=all");
   await shot(owner, "claims-admin-1440");
   await owner.goto("/claims/admin");
   await shot(owner, "claims-admin-waiting-1440");
@@ -302,4 +353,127 @@ test("screens: claims admin, mark paid outside payroll, settings, phone list", a
   await desk.getByTestId("new-claim").click();
   await shot(desk, "claim-sheet-1440");
   for (const p of [farah, kaiWen, owner, phone, desk]) await p.context().close();
+});
+
+test("more than 100 claims: both lists page to the last claim and say what their totals cover", async ({ browser }) => {
+  // HR files 101 S$1 drafts for Tan Wei Ming (drafts: no approval tasks, and deleted again below), which
+  // HR sees in All claims and Wei Ming sees in My claims. Both lists used to stop at the first 100.
+  const hr = await signedIn(browser, E2E.members.hr.email);
+  const wei = await signedIn(browser, E2E.members.leaveDad.email, NARROW);
+  const desk = await signedIn(browser, E2E.members.leaveDad.email);
+  const weiId = ((await (await wei.request.get("/api/v1/me")).json()) as { employeeId: string }).employeeId;
+  const types = (await (await wei.request.get("/api/v1/claims/eligible-types")).json()) as {
+    items: { id: string; code: string }[];
+  };
+  const transport = types.items.find((t) => t.code === "TRANSPORT")?.id as string;
+  const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  const label = (n: number) => `Pagination draft ${String(n).padStart(3, "0")}`;
+  const ids: string[] = [];
+  try {
+    for (let n = 1; n <= 101; n++) {
+      const res = await hr.request.post("/api/v1/claims", {
+        data: {
+          employeeId: weiId,
+          title: label(n),
+          submit: false,
+          lines: [
+            {
+              claimTypeId: transport,
+              expenseDate: today,
+              merchant: "Grab",
+              description: `Taxi ${n}`,
+              currency: "SGD",
+              amountMinor: 100,
+              receiptIds: [],
+            },
+          ],
+        },
+      });
+      expect(res.status(), await res.text()).toBe(201);
+      ids.push(((await res.json()) as { id: string }).id);
+    }
+    // The rows' numbers as shown: innerText skips what CSS hides (the phone list on a wide screen),
+    // where textContent would count every row twice.
+    const shown = async (where: Locator) => {
+      // biome-ignore lint/performance/useDomNodeTextContent: textContent includes the hidden phone list.
+      const text = await where.innerText();
+      return [...text.matchAll(/Pagination draft (\d{3})/g)].map((m) => m[1] as string);
+    };
+    const pager = (p: Page) => p.getByRole("navigation", { name: "Pagination" });
+
+    // HR, All claims, matching the 101 drafts: 50 + 50 + 1, and the money says it covers one page.
+    await hr.goto("/claims/admin?status=all&q=Pagination%20draft");
+    await expect(hr.getByText("101 claims · S$50.00 on this page")).toBeVisible();
+    await expect(pager(hr)).toContainText("1–50 of 101");
+    const adminSeen: string[] = [];
+    adminSeen.push(...(await shown(hr.locator("body"))));
+    expect(adminSeen).toHaveLength(50);
+    await axeBothThemes(hr);
+    await hr.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(hr)).toContainText("51–100 of 101");
+    await expect(hr).toHaveURL(/page=2/);
+    adminSeen.push(...(await shown(hr.locator("body"))));
+    await hr.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(hr)).toContainText("101–101 of 101");
+    await expect(hr.getByText("101 claims · S$1.00 on this page")).toBeVisible();
+    await expect(hr.getByRole("button", { name: "Next page" })).toBeDisabled();
+    adminSeen.push(...(await shown(hr.locator("body"))));
+    expect(new Set(adminSeen).size).toBe(101);
+    expect(adminSeen).toHaveLength(101);
+    // Sorting starts again at the first page, over the whole list.
+    await hr.getByRole("columnheader", { name: "Amount" }).getByRole("button").click();
+    await expect(hr).toHaveURL(/sort=-totalCents/);
+    await expect(hr).not.toHaveURL(/page=/);
+    await expect(pager(hr)).toContainText("1–50 of 101");
+    // Changing the search goes back to the first page.
+    await hr.getByLabel("Search claims").fill("Pagination draft 0");
+    await expect(pager(hr)).toContainText("1–50 of 99");
+    await expect(hr).not.toHaveURL(/page=/);
+
+    // Wei Ming, My claims, drafts, on a 360 px phone: the same, as cards, with no sideways scrolling.
+    await wei.goto("/claims?status=draft");
+    await expect(pager(wei)).toContainText("1–50 of 101");
+    const mine: string[] = [];
+    mine.push(...(await shown(wei.getByTestId("my-claims-cards"))));
+    expect(mine).toHaveLength(50);
+    await axeBothThemes(wei);
+    await wei.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(wei)).toContainText("51–100 of 101");
+    mine.push(...(await shown(wei.getByTestId("my-claims-cards"))));
+    await wei.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(wei)).toContainText("101–101 of 101");
+    mine.push(...(await shown(wei.getByTestId("my-claims-cards"))));
+    expect(new Set(mine).size).toBe(101);
+    expect(mine).toHaveLength(101);
+    expect(await wei.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(NARROW.width);
+    // Another filter starts again at the first page.
+    await wei.getByRole("tab", { name: "All" }).click();
+    await expect(wei).not.toHaveURL(/page=/);
+    await expect(pager(wei)).toContainText("1–50 of");
+    await shot(wei, "my-claims-paged-360");
+
+    // The same list on a desktop: the table pages to the last claim, and sorting starts again at page 1.
+    await desk.goto("/claims?status=draft");
+    await expect(pager(desk)).toContainText("1–50 of 101");
+    const table: string[] = [];
+    table.push(...(await shown(desk.locator("body"))));
+    expect(table).toHaveLength(50);
+    await desk.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(desk)).toContainText("51–100 of 101");
+    await expect(desk).toHaveURL(/page=2/);
+    table.push(...(await shown(desk.locator("body"))));
+    await desk.getByRole("button", { name: "Next page" }).click();
+    await expect(pager(desk)).toContainText("101–101 of 101");
+    table.push(...(await shown(desk.locator("body"))));
+    expect(new Set(table).size).toBe(101);
+    expect(table).toHaveLength(101);
+    await desk.getByRole("columnheader", { name: "Amount" }).getByRole("button").click();
+    await expect(desk).toHaveURL(/sort=-totalCents/);
+    await expect(desk).not.toHaveURL(/page=/);
+    await expect(pager(desk)).toContainText("1–50 of 101");
+    await shot(hr, "claims-admin-paged-1440");
+  } finally {
+    for (const id of ids) await hr.request.delete(`/api/v1/claims/${id}`);
+    for (const p of [hr, wei, desk]) await p.context().close();
+  }
 });

@@ -29,11 +29,13 @@ import {
   ENGINE_VERSION,
   type MonthBefore,
   type MonthCharged,
+  type OvertimeBasis,
   type PayInput,
   type PayIssue,
   type PayResult,
   type RunItemInput,
 } from "./engine/types.ts";
+import { overtimeBasisOn } from "./overtime-basis.ts";
 import type {
   ApprovedHoursSheet,
   ApprovedOvertime,
@@ -235,6 +237,16 @@ export interface SnapshotContext {
   hoursWorked?: HoursWorkedSource;
   /** Scheduled days from published rosters (`scheduled_days` items); a manual `scheduled_days` item wins. */
   scheduledDays?: RosterScheduledDays[];
+}
+
+/** The `overtimeBasis` field of an overtime item: the pay and role of the day it was worked. */
+function overtimeBasisField(
+  comps: Parameters<typeof overtimeBasisOn>[0],
+  jobs: Parameters<typeof overtimeBasisOn>[1],
+  workDate: string,
+  statutory: boolean | null,
+): { overtimeBasis: OvertimeBasis } {
+  return { overtimeBasis: overtimeBasisOn(comps, jobs, workDate, statutory) };
 }
 
 /** Snapshots for every employee of the run, sorted by employee id. */
@@ -441,6 +453,17 @@ export async function buildSnapshots(db: Db, ctx: SnapshotContext): Promise<PayI
           periodEnd: i.periodEnd,
           deductionCategory: i.deductionCategory,
           source: i.source,
+          // Typed-in overtime to price, with the dates it was worked: the pay and role of the last day
+          // (without dates it is the run's own period, priced on the pay at its end). No classification
+          // of its own: whatever the day's records say.
+          ...(i.kind === "overtime" && i.amountCents === null && i.periodEnd
+            ? overtimeBasisField(
+                comps.filter((c) => c.employeeId === id),
+                jobs.filter((j) => j.employeeId === id),
+                i.periodEnd,
+                null,
+              )
+            : {}),
         }),
       );
 
@@ -578,6 +601,7 @@ export async function buildSnapshots(db: Db, ctx: SnapshotContext): Promise<PayI
         isWorkman: job?.isWorkman ?? false,
         // Only when set, so snapshots (and their hashes) of everyone else are unchanged.
         ...(job?.isManagerOrExecutive ? { isManagerOrExecutive: true } : {}),
+        ...(job && !job.eaCovered ? { eaCovered: false } : {}),
       },
       employment: {
         hireDate: tenure.hireDate,
@@ -723,6 +747,13 @@ export async function buildSnapshots(db: Db, ctx: SnapshotContext): Promise<PayI
               periodEnd: o.periodEnd,
               deductionCategory: null,
               source: "attendance",
+              // The day it was worked, not the end of this period (late overtime is paid in a later run).
+              ...overtimeBasisField(
+                comps.filter((c) => c.employeeId === id),
+                jobs.filter((j) => j.employeeId === id),
+                o.periodEnd,
+                o.statutory ?? null,
+              ),
             }),
           ),
       ],

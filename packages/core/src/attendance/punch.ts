@@ -14,7 +14,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { addDays } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
-import { approvedCovering, punchLockedError } from "./locks.ts";
+import { approvedCovering, lockEmployeeAttendance, punchLockedError } from "./locks.ts";
 import { distanceMetres, ipAllowed } from "./network.ts";
 import { OVERNIGHT_CUTOFF_HOUR } from "./periods.ts";
 import { type AttendanceSettings, loadAttendanceSettings } from "./settings.ts";
@@ -274,6 +274,8 @@ export async function recordPunch(
   if (serverTime.getTime() - recordedAt.getTime() > LATE_SYNC_MS) flags.push("late_sync");
   flags.push(...checked.flags);
   return deps.db.transaction(async (tx) => {
+    // Before anything else: a claim or its approval reads this day's punches under the same lock.
+    await lockEmployeeAttendance(tx, orgId, employeeId);
     const id = deps.ids.newId();
     const workDate = await workDateFor(tx, orgId, employeeId, punch.kind, recordedAt);
     if (settings.timesheetApproval) {

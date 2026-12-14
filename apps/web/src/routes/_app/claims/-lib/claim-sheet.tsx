@@ -41,6 +41,7 @@ import {
   type LineDraft,
   uploadReceipt,
 } from "./api.ts";
+import { type EligibilityStatus, eligibilityStatus, loadedTypes, settleLineTypes } from "./eligibility.ts";
 import { EmployeePicker, type PickedEmployee } from "./employee-picker.tsx";
 import { CURRENCIES, exponentOf, formatMinorAmount, parseMinor, previewSgd } from "./money.ts";
 import { CapRemaining, ReceiptChip, ReceiptViewer } from "./ui.tsx";
@@ -174,29 +175,38 @@ export function ClaimSheet({
   const behalfId = targetId && targetId !== me.employeeId ? targetId : undefined;
   const behalfName = behalfId ? (forEmployee?.name ?? draft?.employee.name ?? "") : null;
 
-  const dates = [...new Set(lines.map((l) => l.expenseDate || today()))];
+  const dates = React.useMemo(() => [...new Set(lines.map((l) => l.expenseDate || today()))], [lines]);
   const typeQueries = useQueries({
     queries: dates.map((d) => ({
       ...eligibleTypesQuery(d, { employeeId: behalfId, excludeClaimId: draftId ?? undefined }),
       enabled: open && !!targetId,
     })),
   });
-  const typesByDate = new Map(dates.map((d, i) => [d, typeQueries[i]?.data?.items ?? []]));
+  // Per date: the types when that request succeeded, otherwise undefined. A request that failed or
+  // is still loading is not "no types": it must neither raise the "no claim types" notice nor clear
+  // what the person already chose. (A cached answer being refetched still shows, but is not settled.)
+  const typesByDate = new Map<string, readonly EligibleClaimTypeDto[] | undefined>(
+    dates.map((d, i) => [d, typeQueries[i] ? loadedTypes(typeQueries[i]) : undefined]),
+  );
+  const statusByDate = new Map<string, EligibilityStatus>(
+    dates.map((d, i) => [d, eligibilityStatus(typeQueries.slice(i, i + 1))]),
+  );
   const types = typeQueries[0]?.data?.items ?? [];
-  const typesLoading = !!targetId && typeQueries.some((q) => q.isPending);
+  const eligibility: EligibilityStatus = targetId ? eligibilityStatus(typeQueries) : "ready";
+  const retryTypes = () => {
+    for (const q of typeQueries) if (q.isError) void q.refetch();
+  };
 
-  // After choosing another employee, drop the line types that employee can't use.
+  // After choosing another employee, drop the line types that employee can't use, once every
+  // request has settled on a fresh answer. While one is loading, refetching a cached answer or
+  // failing, the choices stay, and the retry settles them.
   React.useEffect(() => {
-    if (!recheckTypes || typesLoading || !targetId) return;
+    if (!recheckTypes || !targetId) return;
+    const settled = settleLineTypes(lines, typeQueries, dates, today());
+    if (!settled) return;
     setRecheckTypes(false);
-    setLines((ls) =>
-      ls.map((l) =>
-        !l.claimTypeId || (typesByDate.get(l.expenseDate || today()) ?? []).some((t) => t.id === l.claimTypeId)
-          ? l
-          : { ...l, claimTypeId: "" },
-      ),
-    );
-  }, [recheckTypes, typesLoading, targetId, typesByDate]);
+    setLines(settled);
+  }, [recheckTypes, targetId, lines, typeQueries, dates]);
 
   const uploading = lines.some((l) => l.uploading > 0);
   const chooseEmployee = (next: PickedEmployee | null) => {
@@ -371,7 +381,17 @@ export function ClaimSheet({
                 </span>
               </p>
             ) : null}
-            {targetId && !typesLoading && types.length === 0 ? (
+            {eligibility === "error" ? (
+              <Alert variant="danger" className="mb-4 items-center justify-between" data-testid="claim-types-error">
+                <AlertDescription className="flex-1 text-ink">
+                  {tWorkflow("Couldn't load the claim types. What you've entered is kept.")}
+                </AlertDescription>
+                <Button type="button" size="sm" variant="secondary" onClick={retryTypes} className="shrink-0">
+                  {tWorkflow("Try again")}
+                </Button>
+              </Alert>
+            ) : null}
+            {targetId && eligibility === "ready" && types.length === 0 ? (
               <Alert className="mb-4">
                 <AlertDescription>
                   {behalfName
@@ -395,7 +415,9 @@ export function ClaimSheet({
                   index={i}
                   line={l}
                   lineCount={lines.length}
-                  types={typesByDate.get(l.expenseDate || today()) ?? types}
+                  types={typesByDate.get(l.expenseDate || today()) ?? []}
+                  typesStatus={statusByDate.get(l.expenseDate || today()) ?? "loading"}
+                  onRetryTypes={retryTypes}
                   errors={errors}
                   thisClaimCents={(type) =>
                     lines
@@ -465,6 +487,8 @@ function LineEditor({
   line: l,
   lineCount,
   types,
+  typesStatus,
+  onRetryTypes,
   errors,
   thisClaimCents,
   onChange,
@@ -475,7 +499,10 @@ function LineEditor({
   index: number;
   line: FormLine;
   lineCount: number;
-  types: EligibleClaimTypeDto[];
+  types: readonly EligibleClaimTypeDto[];
+  /** Whether `types` are this date's eligible types, or still unknown (loading, or the request failed). */
+  typesStatus: EligibilityStatus;
+  onRetryTypes: () => void;
   errors: Record<string, string>;
   thisClaimCents: (type: EligibleClaimTypeDto) => number;
   onChange: (patch: Partial<FormLine>) => void;
@@ -660,6 +687,21 @@ function LineEditor({
       {/* Type: one tap. */}
       <fieldset>
         <legend className="mb-1 text-2xs font-medium">{tWorkflow("What was it for?")}</legend>
+        {typesStatus === "error" ? (
+          <p
+            className="flex flex-wrap items-center gap-x-2 text-2xs text-danger-300"
+            data-testid="claim-line-types-unavailable"
+          >
+            {tWorkflow("The claim types for this date didn't load.")}
+            <button
+              type="button"
+              className="focus-ring rounded-sm font-medium text-biru-400 hover:underline"
+              onClick={onRetryTypes}
+            >
+              {tWorkflow("Try again")}
+            </button>
+          </p>
+        ) : null}
         <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={tWorkflow("Claim type")}>
           {types.map((t) => {
             const selected = t.id === l.claimTypeId;

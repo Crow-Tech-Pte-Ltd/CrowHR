@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { seedAttendanceOnePerTable } from "../../testing/attendance.ts";
 import {
@@ -16,7 +17,10 @@ import { createApp } from "../app.ts";
 import { recordAudit, systemAuditContext } from "../audit/audit.ts";
 import { invitations, memberships } from "../db/schema/access.ts";
 import { sessions, ssoProviders } from "../db/schema/auth.ts";
+import { lifecycleEvents, workPasses } from "../db/schema/employees.ts";
+import { leaveAttachments } from "../db/schema/leave.ts";
 import { emailOutbox, notificationPrefs, notifications, remindersSent } from "../db/schema/notifications.ts";
+import { payrollPayslips, payrollRunItems } from "../db/schema/payroll.ts";
 import {
   approvalComments,
   approvalPolicies,
@@ -197,10 +201,105 @@ describe("cross-organisation isolation", () => {
     const ownerA = await clientAs(app, deps, await seedMember(deps, a.id, { roles: ["owner"] }));
     const ids = await foreignIds(deps.db, b.id);
     expect(ids.length).toBeGreaterThanOrEqual(6);
-    const result = await sweepCrossOrg({ app, ownerOfA: ownerA, idsOfB: ids });
+    // Real parent/child pairs of org B for every nested route, so a handler that only leaks a record
+    // that truly belongs to its parent is caught (unrelated foreign IDs would never meet).
+    const pair = async (rows: Promise<{ a: string; b: string }[]>, a: string, b: string) =>
+      (await rows).map((r) => ({ [a]: r.a, [b]: r.b }));
+    const ofB = <T extends { orgId: unknown }>(table: T) => eq(table.orgId as never, b.id);
+    const relatedIdsOfB = [
+      ...(await pair(
+        deps.db
+          .select({ a: payrollPayslips.runId, b: payrollPayslips.id })
+          .from(payrollPayslips)
+          .where(ofB(payrollPayslips)),
+        "runId",
+        "payslipId",
+      )),
+      ...(await pair(
+        deps.db
+          .select({ a: payrollPayslips.runId, b: payrollPayslips.employeeId })
+          .from(payrollPayslips)
+          .where(ofB(payrollPayslips)),
+        "runId",
+        "employeeId",
+      )),
+      ...(await pair(
+        deps.db
+          .select({ a: payrollRunItems.runId, b: payrollRunItems.id })
+          .from(payrollRunItems)
+          .where(ofB(payrollRunItems)),
+        "runId",
+        "itemId",
+      )),
+      ...(await pair(
+        deps.db
+          .select({ a: lifecycleEvents.employeeId, b: lifecycleEvents.id })
+          .from(lifecycleEvents)
+          .where(ofB(lifecycleEvents)),
+        "id",
+        "eventId",
+      )),
+      ...(await pair(
+        deps.db.select({ a: workPasses.employeeId, b: workPasses.id }).from(workPasses).where(ofB(workPasses)),
+        "id",
+        "passId",
+      )),
+      ...(await pair(
+        deps.db
+          .select({ a: leaveAttachments.requestId, b: leaveAttachments.id })
+          .from(leaveAttachments)
+          .where(ofB(leaveAttachments)),
+        "id",
+        "attachmentId",
+      )),
+      ...(await pair(
+        deps.db.select({ a: sessions.membershipId, b: sessions.id }).from(sessions).where(ofB(sessions)),
+        "id",
+        "sessionId",
+      )),
+    ];
+    const result = await sweepCrossOrg({ app, ownerOfA: ownerA, idsOfB: ids, relatedIdsOfB });
     expect(result.untestable).toEqual([]);
     expect(result.failures).toEqual([]);
     expect(result.checked.length).toBeGreaterThan(10);
+    // Every route with a parent and a child ID in its path was called with a real pair of org B's.
+    expect(result.nestedWithoutPairs).toEqual([]);
+    expect(
+      Object.entries(result.exercised)
+        .filter(([, e]) => e.related > 0)
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual([
+      "DELETE /api/v1/members/:id/sessions/:sessionId",
+      "DELETE /api/v1/payroll/runs/:runId/items/:itemId",
+      "GET /api/v1/leave/requests/:id/attachments/:attachmentId",
+      "GET /api/v1/payroll/runs/:runId/employees/:employeeId",
+      "GET /api/v1/payroll/runs/:runId/payslips/:payslipId",
+      "GET /api/v1/payroll/runs/:runId/payslips/:payslipId/pdf",
+      "PATCH /api/v1/employees/:id/work-passes/:passId",
+      "POST /api/v1/employees/:id/events/:eventId/cancel",
+      "PUT /api/v1/payroll/runs/:runId/items/:itemId",
+    ]);
+    // The structure mutation routes take a kind and a record ID: both must have been exercised
+    // with a valid kind (an earlier sweep counted them as checked while every request failed validation).
+    expect(result.checked).toEqual(
+      expect.arrayContaining([
+        "PATCH /api/v1/organisation/structure/:kind/:id",
+        "POST /api/v1/organisation/structure/:kind/:id/archive",
+      ]),
+    );
+    // Routes whose path names no record at all (a kind, an income year): nothing foreign to send.
+    // A new route landing here must be a deliberate choice, so the list is spelled out.
+    expect(result.notApplicable.sort()).toEqual([
+      "GET /api/v1/organisation/structure/:kind",
+      "GET /api/v1/payroll/years/:year/ir8a",
+      "GET /api/v1/payroll/years/:year/ir8a/appendices",
+      "GET /api/v1/payroll/years/:year/ir8a/file",
+      "GET /api/v1/people/imports/templates/:kind",
+      "POST /api/v1/organisation/structure/:kind",
+      "POST /api/v1/payroll/years/:year/ir8a/appendices",
+      "POST /api/v1/people/imports/:kind/preview",
+    ]);
   }, 240_000); // Sweeps every routed record of every module (~26 s alone; documents added ~15 routes and 8 tables, and under a full parallel run it needs headroom).
 
   it("orgScope never returns another organisation's row", async () => {

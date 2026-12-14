@@ -34,6 +34,18 @@ export interface DataTableProps<TData> {
   empty?: React.ReactNode;
   onRowActivate?: (row: Row<TData>) => void;
   initialSorting?: SortingState;
+  /**
+   * Controlled sort, for a list the server sorts (and pages). Pair it with `onSortingChange`;
+   * without it the table keeps its own sort state, starting from `initialSorting`.
+   */
+  sorting?: SortingState;
+  onSortingChange?: (sorting: SortingState) => void;
+  /**
+   * The rows arrive already sorted (by the server): the header still shows and changes the sort,
+   * but the table does not reorder the rows it was given. Mark the columns the server can't sort by
+   * with `enableSorting: false`, so none sorts just the rows on one page.
+   */
+  manualSorting?: boolean;
   className?: string;
 }
 
@@ -51,15 +63,24 @@ export function DataTable<TData>({
   empty,
   onRowActivate,
   initialSorting = [],
+  sorting: controlledSorting,
+  onSortingChange,
+  manualSorting,
   className,
 }: DataTableProps<TData>) {
   const { t } = useUiLocale();
-  const [sorting, setSorting] = React.useState<SortingState>(initialSorting);
+  const [ownSorting, setOwnSorting] = React.useState<SortingState>(initialSorting);
+  const sorting = controlledSorting ?? ownSorting;
   const table = useReactTable({
     data,
     columns,
     state: { sorting },
-    onSortingChange: setSorting,
+    onSortingChange: (updater) => {
+      const next = typeof updater === "function" ? updater(sorting) : updater;
+      if (controlledSorting === undefined) setOwnSorting(next);
+      onSortingChange?.(next);
+    },
+    manualSorting,
     getRowId: (row) => getRowId(row),
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),

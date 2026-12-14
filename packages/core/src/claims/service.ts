@@ -12,7 +12,7 @@ import { storeFile } from "../files/uploads.ts";
 import { toLimitOffset } from "../http/list.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import { approverRole, type ClaimsActor, canSeeMedical, claimsWithTasks, inScope, scopeFor } from "./access.ts";
-import { assertWithinCaps, type CapUsage, claimCapUsage, lockCaps, usageFor } from "./caps.ts";
+import { assertWithinCaps, type CapUsage, claimCapUsage, lockCaps, usageForTypes } from "./caps.ts";
 import { fxWarnings } from "./fx-check.ts";
 import {
   currencyExponent,
@@ -74,6 +74,10 @@ interface Issue {
 }
 
 const lineNo = (i: number) => `Line ${i + 1}`;
+const receiptMissing = (i: number): Issue => ({
+  path: `lines.${i}.receiptIds`,
+  message: `${lineNo(i)}: a receipt is missing. Upload it again.`,
+});
 
 // ---------------------------------------------------------------------------------------------
 // Loading
@@ -323,6 +327,34 @@ export async function toClaimDto(deps: AppDeps, actor: ClaimsActor, loaded: Load
 // Draft lines (structural validation only)
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Whether `file` can't be attached to a claim line of `employeeId`: missing, another employee's
+ * (or another organisation's, which the lookup never returns), not a claim receipt, or deleted.
+ */
+function receiptUnusable(file: FileRow | undefined, employeeId: string): boolean {
+  return !file || file.ownerEmployeeId !== employeeId || file.purpose !== RECEIPT_PURPOSE || file.deletedAt !== null;
+}
+
+/**
+ * Locks the organisation's file rows `FOR SHARE`, in ID order so two writers never wait on each
+ * other in a circle, and returns them as they are now. A claim write calls this inside its
+ * transaction before it links receipts, and decides from the rows it returns: `deleteReceipt`
+ * takes `FOR UPDATE` on the same row before it looks for references, so a receipt is either
+ * deleted before a claim links it (and the claim is refused) or linked before it is deleted (and
+ * the delete is refused), never both. Ids that don't exist are absent from the map.
+ */
+async function lockReceipts(tx: Db, orgId: string, fileIds: readonly string[]): Promise<Map<string, FileRow>> {
+  const ids = [...new Set(fileIds)].sort();
+  if (!ids.length) return new Map();
+  const rows = await tx
+    .select()
+    .from(files)
+    .where(and(eq(files.orgId, orgId), inArray(files.id, ids)))
+    .orderBy(asc(files.id))
+    .for("share");
+  return new Map(rows.map((f) => [f.id, f]));
+}
+
 interface PreparedLine {
   input: LineInput;
   type: ClaimTypeRow;
@@ -407,11 +439,8 @@ async function prepareLines(db: Db, orgId: string, employeeId: string, input: re
       });
     }
     for (const id of l.receiptIds) {
-      const f = fileMap.get(id);
       // Another employee's (or another org's) file is indistinguishable from a missing one.
-      if (!f || f.ownerEmployeeId !== employeeId || f.purpose !== RECEIPT_PURPOSE || f.deletedAt) {
-        issues.push({ path: `${p}.receiptIds`, message: `${lineNo(i)}: a receipt is missing. Upload it again.` });
-      }
+      if (receiptUnusable(fileMap.get(id), employeeId)) issues.push(receiptMissing(i));
     }
     if (type && exponent !== null)
       prepared.push({
@@ -440,7 +469,25 @@ async function prepareLines(db: Db, orgId: string, employeeId: string, input: re
   return { lines: prepared, files: fileMap };
 }
 
-async function writeLines(deps: AppDeps, tx: Db, orgId: string, claimId: string, lines: PreparedLine[]) {
+async function writeLines(
+  deps: AppDeps,
+  tx: Db,
+  orgId: string,
+  employeeId: string,
+  claimId: string,
+  lines: PreparedLine[],
+) {
+  // The receipts were checked before the transaction. Lock them and check again: one may have been
+  // deleted since, and a deleted receipt must never be linked (see `lockReceipts`).
+  const locked = await lockReceipts(
+    tx,
+    orgId,
+    lines.flatMap((l) => l.input.receiptIds),
+  );
+  const issues = lines.flatMap((l, i) =>
+    l.input.receiptIds.some((id) => receiptUnusable(locked.get(id), employeeId)) ? [receiptMissing(i)] : [],
+  );
+  if (issues.length) throw new AppError("validation_failed", "Some claim lines need fixing.", { issues });
   await tx.delete(claimLines).where(and(eq(claimLines.orgId, orgId), eq(claimLines.claimId, claimId)));
   let position = 0;
   for (const l of lines) {
@@ -496,7 +543,7 @@ export async function createDraft(deps: AppDeps, actor: ClaimsActor, input: Clai
       createdAt: now,
       updatedAt: now,
     });
-    const total = await writeLines(deps, tx, actor.orgId, id, lines);
+    const total = await writeLines(deps, tx, actor.orgId, employeeId, id, lines);
     await tx.update(claims).set({ totalCents: total }).where(eq(claims.id, id));
     await recordAudit(tx, deps, actor.auditCtx, {
       action: "claim.draft_created",
@@ -531,7 +578,7 @@ export async function updateDraft(deps: AppDeps, actor: ClaimsActor, claimId: st
     const { claim: locked } = await loadClaim(tx, actor.orgId, claimId, { lock: true });
     if (locked.status !== "draft")
       throw new AppError("conflict", "This claim was submitted meanwhile. Reload to see it.");
-    const total = await writeLines(deps, tx, actor.orgId, claimId, lines);
+    const total = await writeLines(deps, tx, actor.orgId, claim.employeeId, claimId, lines);
     await tx
       .update(claims)
       .set({ title: input.title?.trim() || null, totalCents: total, updatedAt: deps.clock.now() })
@@ -823,11 +870,17 @@ export async function copyClaim(deps: AppDeps, actor: ClaimsActor, claimId: stri
       createdAt: now,
       updatedAt: now,
     });
+    // Copy the receipts that are still there: a file removed since this claim was loaded is left out.
+    const locked = await lockReceipts(
+      tx,
+      actor.orgId,
+      lines.flatMap((l) => l.receipts.map((r) => r.id)),
+    );
     for (const l of lines) {
       const lineId = deps.ids.newId();
       await tx.insert(claimLines).values({ ...l, id: lineId, claimId: id });
       let p = 0;
-      for (const r of l.receipts.filter((f) => !f.deletedAt))
+      for (const r of l.receipts.filter((f) => locked.get(f.id)?.deletedAt === null))
         await tx
           .insert(claimLineFiles)
           .values({ orgId: actor.orgId, claimLineId: lineId, fileId: r.id, position: ++p });
@@ -933,7 +986,8 @@ export async function listClaims(deps: AppDeps, actor: ClaimsActor, query: Claim
     .select()
     .from(claims)
     .where(where)
-    .orderBy(...order, desc(claims.createdAt))
+    // `claims.id` last, so claims tied on every sort key keep one fixed order and pages never repeat or skip one.
+    .orderBy(...order, desc(claims.createdAt), asc(claims.id))
     .limit(limit)
     .offset(offset);
   const ids = rows.map((r) => r.id);
@@ -1016,29 +1070,25 @@ export async function eligibleTypes(
     .from(claimTypes)
     .where(and(eq(claimTypes.orgId, actor.orgId), isNull(claimTypes.archivedAt)))
     .orderBy(asc(claimTypes.name));
-  const out = [];
-  for (const t of rows) {
-    if (ineligibleReason(t, facts)) continue;
-    const cap = await usageFor(deps.db, {
-      orgId: actor.orgId,
-      employeeId,
-      type: t,
-      date,
-      excludeClaimId: input.excludeClaimId ?? null,
-    });
-    out.push({
-      id: t.id,
-      code: t.code,
-      name: t.name,
-      category: t.category,
-      receiptRule: t.receiptRule,
-      receiptAboveCents: t.receiptAboveCents,
-      receiptHint: receiptRuleLabel(t),
-      gstApplicable: t.gstApplicable,
-      cap,
-    });
-  }
-  return out;
+  const eligible = rows.filter((t) => !ineligibleReason(t, facts));
+  // Cap usage for every capped type in one query, however many there are.
+  const caps = await usageForTypes(deps.db, {
+    orgId: actor.orgId,
+    employeeId,
+    items: eligible.map((type) => ({ type, date })),
+    excludeClaimId: input.excludeClaimId ?? null,
+  });
+  return eligible.map((t, i) => ({
+    id: t.id,
+    code: t.code,
+    name: t.name,
+    category: t.category,
+    receiptRule: t.receiptRule,
+    receiptAboveCents: t.receiptAboveCents,
+    receiptHint: receiptRuleLabel(t),
+    gstApplicable: t.gstApplicable,
+    cap: caps[i] ?? null,
+  }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1107,33 +1157,56 @@ export async function receiptForDownload(deps: AppDeps, actor: ClaimsActor, file
   throw notFound();
 }
 
-/** Deletes the actor's own upload while no claim line uses it. */
+/**
+ * Deletes the actor's own upload while no claim line uses it. The file row is locked `FOR UPDATE`
+ * before anything else is read, so a claim that links the receipt at the same moment is either
+ * seen here (409 `in_use`) or waits for the delete and is refused itself (see `lockReceipts`).
+ * The bytes go after the commit, once the row says the file is deleted.
+ */
 export async function deleteReceipt(deps: AppDeps, actor: ClaimsActor, fileId: string) {
-  const file = await actor.org.findById(files, fileId);
-  if (!file || file.purpose !== RECEIPT_PURPOSE || file.uploadedByMembershipId !== actor.membershipId || file.deletedAt)
-    throw new AppError("not_found", "That receipt doesn't exist or you can't see it.");
-  const [used] = await deps.db
-    .select({ n: count() })
-    .from(claimLineFiles)
-    .where(and(eq(claimLineFiles.orgId, actor.orgId), eq(claimLineFiles.fileId, fileId)));
-  if (Number(used?.n ?? 0) > 0)
-    throw new AppError("in_use", "This receipt is attached to a claim. Remove it from the claim line first.");
-  await deps.db.transaction(async (tx) => {
-    await tx.update(files).set({ deletedAt: deps.clock.now() }).where(eq(files.id, fileId));
+  const storageKey = await deps.db.transaction(async (tx) => {
+    const [file] = await tx
+      .select()
+      .from(files)
+      .where(and(eq(files.orgId, actor.orgId), eq(files.id, fileId)))
+      .for("update");
+    if (
+      !file ||
+      file.purpose !== RECEIPT_PURPOSE ||
+      file.uploadedByMembershipId !== actor.membershipId ||
+      file.deletedAt
+    )
+      throw new AppError("not_found", "That receipt doesn't exist or you can't see it.");
+    const [used] = await tx
+      .select({ n: count() })
+      .from(claimLineFiles)
+      .where(and(eq(claimLineFiles.orgId, actor.orgId), eq(claimLineFiles.fileId, fileId)));
+    if (Number(used?.n ?? 0) > 0)
+      throw new AppError("in_use", "This receipt is attached to a claim. Remove it from the claim line first.");
+    await tx
+      .update(files)
+      .set({ deletedAt: deps.clock.now() })
+      .where(and(eq(files.orgId, actor.orgId), eq(files.id, fileId)));
     await recordAudit(tx, deps, actor.auditCtx, { action: "file.deleted", targetType: "file", targetId: fileId });
+    return file.storageKey;
   });
-  await deps.fileStore.delete(file.storageKey);
+  await deps.fileStore.delete(storageKey);
 }
 
 /** Totals for the employee's dashboard strip: waiting, approved-unpaid, paid this year. */
 export async function myClaimTotals(deps: AppDeps, actor: ClaimsActor) {
   if (!actor.employeeId) return { submittedCents: 0, approvedCents: 0, paidThisYearCents: 0 };
-  const year = actor.today.slice(0, 4);
+  // The Singapore calendar year of today (`actor.today` is a Singapore date): from 1 January
+  // inclusive up to, but not including, 1 January of the next year. A payment scheduled for next
+  // January belongs to next year's total.
+  const year = Number(actor.today.slice(0, 4));
+  const yearStart = `${year}-01-01`;
+  const nextYearStart = `${year + 1}-01-01`;
   const [row] = await deps.db
     .select({
       submitted: sql<string>`coalesce(sum(case when ${claims.status} = 'submitted' then ${claims.totalCents} end), 0)::text`,
       approved: sql<string>`coalesce(sum(case when ${claims.status} = 'approved' then ${claims.totalCents} end), 0)::text`,
-      paid: sql<string>`coalesce(sum(case when ${claims.status} = 'paid' and ${claims.paidOn} >= ${`${year}-01-01`} then ${claims.totalCents} end), 0)::text`,
+      paid: sql<string>`coalesce(sum(case when ${claims.status} = 'paid' and ${claims.paidOn} >= ${yearStart} and ${claims.paidOn} < ${nextYearStart} then ${claims.totalCents} end), 0)::text`,
     })
     .from(claims)
     .where(and(eq(claims.orgId, actor.orgId), eq(claims.employeeId, actor.employeeId)));

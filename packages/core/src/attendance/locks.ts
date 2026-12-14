@@ -1,4 +1,4 @@
-import { asc, eq, gte, inArray, lte } from "drizzle-orm";
+import { asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { orgScope } from "../access/org-scope.ts";
 import { type AttendanceTimesheet, attendanceTimesheets } from "../db/schema/attendance.ts";
 import type { Db } from "../db/types.ts";
@@ -83,3 +83,25 @@ export function overtimeLockedError(ts: AttendanceTimesheet): AppError {
     { ...lockDetails(ts), canReopen: false },
   );
 }
+
+/**
+ * The one lock behind an employee's attendance and overtime: taken first, in the same transaction,
+ * by everything that changes what a day's overtime is (a punch, including one synced late, a
+ * correction, a void, with any reopen it brings) and by everything that decides on it (making a claim,
+ * approving one). Whoever holds it sees the others' committed work only, so a claim can't be made or
+ * approved on a timesheet a correction is part-way through changing.
+ *
+ * Per employee, not per day: which day a punch falls on is only known after reading the earlier
+ * punches (an overnight clock-out belongs to the day before), so a lock per day can't be taken
+ * first. Taking it before any other lock (the audit log's, an approval request's) keeps one order
+ * everywhere, so two of these never wait on each other.
+ */
+export async function lockEmployeeAttendance(db: Db, orgId: string, employeeId: string): Promise<void> {
+  // The key is text, and a UUID has two spellings (PostgreSQL reads either); one key per employee
+  // means the lower-case one, whichever way the id reached us.
+  const key = `crowhr:attendance:${canonicalId(orgId)}:${canonicalId(employeeId)}`;
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+}
+
+/** A UUID in its one canonical (lower-case) spelling, the way PostgreSQL stores and returns it. */
+export const canonicalId = (id: string): string => id.toLowerCase();

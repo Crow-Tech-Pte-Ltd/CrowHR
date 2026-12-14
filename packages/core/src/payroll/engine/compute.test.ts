@@ -100,6 +100,145 @@ describe("computeEmployeePay", () => {
     expect(blocking(contractual)).toEqual([]);
   });
 
+  describe("approved overtime is priced on the day it was worked", () => {
+    // The day's classification and pay come with the item; the run's closing pay is only a fallback
+    // for manual items. S$2,600 is the non-workman Part 4 ceiling (MOM: 2 h → S$40.80).
+    const basis = (over: Partial<NonNullable<ReturnType<typeof item>["overtimeBasis"]>> = {}) => ({
+      workDate: "2026-10-15",
+      statutory: true,
+      payBasis: "monthly" as const,
+      monthlyBasicCents: 260_000,
+      isWorkman: false,
+      isManagerOrExecutive: false,
+      eaCovered: true,
+      ...over,
+    });
+    const fed = (b: ReturnType<typeof basis>, extra: Partial<ReturnType<typeof item>> = {}) =>
+      item({
+        kind: "overtime",
+        label: "Overtime (approved in attendance)",
+        minutes: 120,
+        periodStart: b.workDate,
+        periodEnd: b.workDate,
+        source: "attendance",
+        overtimeBasis: b,
+        ...extra,
+      });
+    const november = (
+      items: ReturnType<typeof item>[],
+      pay: { amountCents: number } = { amountCents: 260_000 },
+      employee: NonNullable<Parameters<typeof payInput>[0]>["employee"] = {},
+    ) =>
+      computeEmployeePay(
+        payInput({
+          run: { month: "2026-11" },
+          employee,
+          compensation: [{ from: "2020-01-01", to: null, payBasis: "monthly", amountCents: pay.amountCents }],
+          items,
+        }),
+      );
+
+    it("uses the pay of the day: a raise above the Part 4 ceiling since then doesn't take the statutory rate away", () => {
+      const r = november([fed(basis())], { amountCents: 300_000 });
+      expect(blocking(r)).toEqual([]);
+      expect(r.totals.overtimeCents).toBe(4_080);
+    });
+
+    it("and a pay cut since then doesn't make contractual overtime statutory", () => {
+      const r = november([fed(basis({ statutory: false, monthlyBasicCents: 300_000 }))], { amountCents: 260_000 });
+      expect(blocking(r)).toEqual(["OT_NOT_STATUTORY"]);
+      expect(r.totals.overtimeCents).toBe(0);
+      const msg = r.issues.find((i) => i.code === "OT_NOT_STATUTORY")?.message ?? "";
+      expect(msg).toContain("15 Oct 2026");
+      expect(msg).toContain("contractual");
+    });
+
+    it("an employee outside the Employment Act has no statutory rate, whatever the pay", () => {
+      const r = november([fed(basis({ eaCovered: false }))]);
+      expect(blocking(r)).toEqual(["OT_NOT_STATUTORY"]);
+      expect(r.totals.overtimeCents).toBe(0);
+      // Even when the feed didn't classify the day.
+      const unclassified = november([fed(basis({ eaCovered: false, statutory: null }))]);
+      expect(blocking(unclassified)).toEqual(["OT_NOT_STATUTORY"]);
+    });
+
+    it("uses the manager or executive status of the day, not the closing one", () => {
+      const wasStaff = november([fed(basis())], undefined, { isManagerOrExecutive: true });
+      expect(blocking(wasStaff)).toEqual([]);
+      expect(wasStaff.totals.overtimeCents).toBe(4_080);
+      const wasManager = november([fed(basis({ statutory: false, isManagerOrExecutive: true }))]);
+      expect(blocking(wasManager)).toEqual(["OT_NOT_STATUTORY"]);
+    });
+
+    it("needs an entered amount when the day was paid by the hour, even if pay is monthly now", () => {
+      const r = november([fed(basis({ payBasis: "hourly", monthlyBasicCents: null }))]);
+      expect(blocking(r)).toEqual(["OT_AMOUNT_REQUIRED"]);
+      expect(r.totals.overtimeCents).toBe(0);
+    });
+
+    it("asks for an amount when no pay record covers the day: pay from another date is not a guess to use", () => {
+      const r = november([fed(basis({ payBasis: null, monthlyBasicCents: null }))]);
+      expect(blocking(r)).toEqual(["OT_AMOUNT_REQUIRED"]);
+      expect(r.totals.overtimeCents).toBe(0);
+      const msg = r.issues.find((i) => i.code === "OT_AMOUNT_REQUIRED")?.message ?? "";
+      expect(msg).toContain("15 Oct 2026");
+      expect(msg).toMatch(/no pay or employment record/i);
+      // A claim filed as contractual (or an employee shown as outside the Act) only because the
+      // records were missing is still a missing-records case: the amount is what is asked for.
+      for (const unknown of [{ statutory: false }, { eaCovered: false }, { statutory: false, eaCovered: false }]) {
+        const r2 = november([fed(basis({ ...unknown, payBasis: null, monthlyBasicCents: null }))]);
+        expect(blocking(r2), JSON.stringify(unknown)).toEqual(["OT_AMOUNT_REQUIRED"]);
+        expect(r2.issues.find((i) => i.code === "OT_AMOUNT_REQUIRED")?.message).toMatch(/no pay or employment record/i);
+      }
+      // An entered amount still pays.
+      expect(
+        november([fed(basis({ payBasis: null, monthlyBasicCents: null }), { amountCents: 6_000 })]).totals
+          .overtimeCents,
+      ).toBe(6_000);
+    });
+
+    it("typed-in overtime with its dates carries the same basis, with no classification of its own", () => {
+      const typed = item({
+        kind: "overtime",
+        label: "October OT",
+        minutes: 120,
+        periodStart: "2026-10-15",
+        periodEnd: "2026-10-15",
+        overtimeBasis: basis({ statutory: null, monthlyBasicCents: 300_000 }),
+      });
+      expect(blocking(november([typed], { amountCents: 260_000 }))).toEqual(["OT_NOT_STATUTORY"]);
+      const covered = { ...typed, overtimeBasis: basis({ statutory: null }) };
+      expect(november([covered], { amountCents: 300_000 }).totals.overtimeCents).toBe(4_080);
+    });
+
+    it("prices a monthly day even when pay is hourly at the end of the period", () => {
+      const r = computeEmployeePay(
+        payInput({
+          run: { month: "2026-11" },
+          compensation: [{ from: "2020-01-01", to: null, payBasis: "hourly", amountCents: 1_500 }],
+          items: [fed(basis())],
+        }),
+      );
+      expect(r.issues.map((i) => i.code)).not.toContain("OT_AMOUNT_REQUIRED");
+      expect(r.totals.overtimeCents).toBe(4_080);
+    });
+
+    it("an entered contractual amount wins over any classification", () => {
+      const r = november([fed(basis({ statutory: false, eaCovered: false }), { amountCents: 7_500 })]);
+      expect(blocking(r)).toEqual([]);
+      expect(r.totals.overtimeCents).toBe(7_500);
+    });
+
+    it("still doubles as the closing-pay fallback for items without a basis, and honours an employee outside the Act", () => {
+      const manual = november([item({ kind: "overtime", label: "Overtime", minutes: 120 })]);
+      expect(manual.totals.overtimeCents).toBe(4_080);
+      const excluded = november([item({ kind: "overtime", label: "Overtime", minutes: 120 })], undefined, {
+        eaCovered: false,
+      });
+      expect(blocking(excluded)).toEqual(["OT_NOT_STATUTORY"]);
+    });
+  });
+
   it("pays reimbursements outside wages", () => {
     const r = computeEmployeePay(
       payInput({ reimbursements: [{ claimId: "c1", typeName: "Transport", amountCents: 5_000 }] }),

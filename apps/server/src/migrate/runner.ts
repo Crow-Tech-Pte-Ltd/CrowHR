@@ -22,12 +22,26 @@ import { StartupError } from "../startup-error.ts";
  * 0001–0041 applied and nothing of 0042. The whole run holds a Postgres advisory lock.
  */
 
+/** Lets go of a lock. `alive` tells whether the holder's connection (and so the lock, which lives and dies with it) is still up. */
+export type LockRelease = (() => Promise<void>) & { alive?: () => Promise<boolean> };
+
 export interface AdvisoryLock {
-  /** Resolves to a release function, or null when `timeoutMs` passed without the lock. */
+  /**
+   * Resolves to a release function, or null when `timeoutMs` passed without the lock.
+   * `shared` takes the lock in shared mode (any number of holders, excluded by an exclusive one).
+   * `onLost` is called if the connection that holds the lock dies, which silently drops the lock.
+   */
   acquire(
     name: string,
-    options: { timeoutMs: number; onWait?: (waitedSeconds: number) => void },
-  ): Promise<(() => Promise<void>) | null>;
+    options: {
+      timeoutMs: number;
+      onWait?: (waitedSeconds: number) => void;
+      shared?: boolean;
+      onLost?: () => void;
+      /** How often to look again while the lock is taken (default 1000). */
+      pollMs?: number;
+    },
+  ): Promise<LockRelease | null>;
 }
 
 export interface MigrationFile {

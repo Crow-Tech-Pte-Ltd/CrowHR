@@ -13,9 +13,10 @@ import { RECEIPT_PURPOSE } from "./service.ts";
  * touched.
  *
  * Safe with concurrent ticks and with a receipt being attached at the same moment: candidates are
- * claimed with `FOR UPDATE SKIP LOCKED` (a line being attached holds a key-share lock on the file
- * row, so it is skipped, and the row lock stops new attachments while we hold it), and the delete
- * re-checks the attachment in a fresh statement. Bytes are removed after the commit: if that
+ * claimed with `FOR UPDATE SKIP LOCKED` (a claim being written locks the file row `FOR SHARE` before
+ * it links the receipt, see `lockReceipts` in the claims service, so that receipt is skipped; and
+ * the row lock we hold makes a claim write wait, find the row gone and refuse the receipt), and the
+ * delete re-checks the attachment in a fresh statement. Bytes are removed after the commit: if that
  * fails the bytes stay behind without a row, unreachable, which is the same trade-off as uploads.
  */
 

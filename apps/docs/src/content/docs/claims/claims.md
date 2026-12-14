@@ -35,7 +35,7 @@ Whether an employee can use a type (employment type, probation) is checked again
 
 ## Filing a claim
 
-**My claims** shows your claims and totals ("S$15.20 waiting for approval · S$0.00 to be paid · S$18.40 paid this year") with tabs for **Waiting**, **To be paid**, **Paid**, **Drafts** and **Closed**. **New claim** opens the claim form:
+**My claims** shows your claims and totals ("S$15.20 waiting for approval · S$0.00 to be paid · S$18.40 paid this year") with tabs for **Waiting**, **To be paid**, **Paid**, **Drafts** and **Closed**. **Paid this year** counts claims by their payment date, from 1 January to 31 December in Singapore time: a payment you scheduled for January shows from 1 January, not before. Each tab lists 50 claims a page; when there are more, previous and next buttons under the list, with "51–100 of 101", take you to the rest. Click **Claim** or **Amount** in the table header to sort the whole list (not just the page you are on); the other columns aren't sortable, because the list is paged. **New claim** opens the claim form:
 
 ![The new claim form: snap a receipt or choose a file, then currency, amount, type, date, merchant and description (fictional company)](../../../assets/screens/claims-new-claim.webp)
 
@@ -43,6 +43,8 @@ Whether an employee can use a type (employment type, probation) is checked again
 2. Currency and amount, the type, the date, the merchant and a description.
 3. **Add another expense** for more lines: a claim holds 1 to 30 lines, each with up to 5 receipts, and can mix types.
 4. **Submit**, or **Save draft** to finish later. Drafts are only checked for structure; the full checks run on submit, and a claim that fails them stays as a draft.
+
+If the claim types can't be loaded (a dropped connection, for example), the form says so, keeps everything you have entered and chosen, and **Try again** loads them again; it never reads that as "no claim types are set up". Choosing another employee clears the types that employee can't use only once their types have loaded.
 
 Submitting checks that each line's type is open to you, the date is not in the future or older than the submission window, required receipts are attached and every merchant is filled in. The claim then gets a number such as `C-0004`. Lists and exports sort claim numbers in number order, so `C-10000` comes after `C-9999`.
 
@@ -65,6 +67,7 @@ A receipt file that is already attached to another submitted claim is flagged, n
 - **Accepted**: PDF, JPEG, PNG, WebP and HEIC/HEIF, up to **10 MB**. The type is checked from the file's content, never its name or extension; anything else is refused with "This file is not a PDF or image. Upload a photo or PDF of the receipt". Files that look like a disguised web page, script or archive are refused too.
 - **Viewing**: JPEG, PNG and WebP receipts preview in the app. PDFs open in your PDF viewer, and HEIC files are stored but not previewed ("Preview not available. Download to view."). Downloads are served with the detected type and headers that stop the browser running them.
 - **Who sees them**: the employee, approvers, HR and payroll admins, and managers for their team; for medical and dental-category lines, only owners, HR admins, the employee and the approver whose task is open.
+- **Deleting a receipt**: you can delete a receipt you uploaded while no claim uses it. If you delete it at the same moment a claim is saved or submitted with it, one of the two wins: the claim is refused with "a receipt is missing. Upload it again", or the delete is refused because the receipt is on a claim. A claim never ends up with a receipt that has been deleted.
 - **Uploads never attached**: a receipt that is on no claim line (for example one removed from a draft, or left behind when a draft is deleted) is deleted once it is 7 days old. Receipts on any claim, drafts included, are kept.
 
 :::caution[Scanning is optional]
@@ -93,7 +96,7 @@ A submitted claim goes through the approval engine as a **Claims** request. The 
 - Rejecting needs a comment, which the employee sees ("Not approved: …").
 - The employee can withdraw a claim while it is waiting, and **Copy to new draft** a rejected or withdrawn claim to fix and resubmit it.
 
-**Claims → All claims** (owners, HR admins, payroll admins) or **Team claims** (managers) lists everything in scope with tabs **Waiting**, **To pay**, **Paid**, **Closed** and **All**, shows how many days a claim has been waiting, totals by expense date (by type, department, employee or month, with GST), and **Export** of the line register, totals and payout register as CSV or Excel.
+**Claims → All claims** (owners, HR admins, payroll admins) or **Team claims** (managers) lists everything in scope with tabs **Waiting**, **To pay**, **Paid**, **Closed** and **All**, 50 claims a page with previous and next buttons under the list (a new tab, search, type or sort starts again at the first page). **Claim**, **Amount** and, on the Waiting tab, **Waiting** sort the whole list; the other columns aren't sortable, because the list is paged. The line under the title counts every matching claim and says what the amount covers: "101 claims · S$50.00 on this page" when there is more than one page, "7 claims · S$412.30 in total" when they all fit on one. It shows how many days a claim has been waiting, totals by expense date (by type, department, employee or month, with GST), and **Export** of the line register, totals and payout register as CSV or Excel.
 
 ## Reimbursement
 
@@ -112,7 +115,7 @@ Off-cycle bonus runs pay no claims; an off-cycle final-pay run pays the leaver's
 
 ### Outside payroll
 
-Claims whose types are paid **by transfer**, or any approved claim you choose to pay yourself, are recorded on **Claims → All claims → To pay**. Tick the claims, **Mark N paid**, and enter the date paid and the bank or FAST/PayNow reference. Up to 200 claims at once; the batch is refused if any claim is already in a payroll run, paid or not approved. A claim marked paid outside payroll is never paid again by payroll. Each one is audit-logged with the reference. Only owners and payroll admins can mark claims paid.
+Claims whose types are paid **by transfer**, or any approved claim you choose to pay yourself, are recorded on **Claims → All claims → To pay**. Tick the claims, **Mark N paid**, and enter the date paid and the bank or FAST/PayNow reference. Ticks apply to the page in front of you, which holds at most 50 claims: changing the tab, search, type, sort or page clears them, and **Mark N paid** and its confirmation always list exactly the claims ticked. To pay more than 50, mark one page, then the next. (The server itself accepts up to 200 claims in one payment.) If the ticked claims change while the confirmation is open, for example because payroll picked one up, it closes without paying and asks you to tick again. The batch is refused if any claim is already in a payroll run, paid or not approved. A claim marked paid outside payroll is never paid again by payroll. Each one is audit-logged with the reference. Only owners and payroll admins can mark claims paid.
 
 ![Marking an approved claim paid outside payroll with the date and FAST reference (fictional company)](../../../assets/screens/claims-mark-paid.webp)
 
