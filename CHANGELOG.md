@@ -4,19 +4,38 @@ All notable changes to Crow HR are recorded here. Versions follow [semantic vers
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+Company branding, a read-only AI assistant connector, report PDFs and exports, help and diagnostics, localisation, dedicated hosting, and a bug-fix pass over payroll, overtime, claims, restores and email delivery. Upgrading from 1.1.x is `docker compose pull && docker compose up -d`: migrations run on start, and the API stays additive (contract 1.2). Back up first, as before every upgrade.
+
 ### Added
 
 - **Help in the web app** gives employees and admins troubleshooting steps and role-appropriate shortcuts. It also provides a reviewable technical summary and an owner support email draft.
 - Export data in the web app offers Excel, CSV and JSON for reports and the employee list, adds payroll registers and line items, leave requests and daily timesheets, and links to payslip, statutory and other native files.
 - **Portable VPS install**. The hosted installer prepares a private Docker Compose project, handles HTTPS through Caddy, checks service health and exports encrypted backups. See the [operator runbook](deploy/hosted/README.md#start-on-a-vps-with-caddy).
-
 - **Approved hourly work in payroll**: the approved-timesheets-only setting brings unambiguous, dated regular hours into an hourly employee's run. Payroll explains when it needs a manual amount.
 - **Web controls for HR**: create allowance types and manage recurring allowances from hire or the Pay tab, adjust tracked leave balances, correct child records, set start times by work schedule, and file overtime on behalf of employees or refile a returned claim.
 - **Dedicated hosting**: a digest-pinned Compose overlay binds the app to host loopback and checks for HTTPS, encrypted scheduled backups and the protected setup flow. See the [operator runbook](deploy/hosted/README.md).
+- **Company branding**: the owner sets the web app logo and accent colour (Settings → Company → Appearance), shown on the company's sign-in page and in the app. Reports download as branded PDFs.
+- **Read-only AI assistant connector** (off by default): on an HTTPS install the owner can let members connect ChatGPT or Claude to read their own Crow HR data through read-only tools, with tenant isolation, audit logging, per-account disconnect and 30-day connections ([AI assistants](https://hr.crow.sg/docs/admin/company-and-structure/#ai-assistants)).
+- **Languages**: the web app and the public demo are available in Simplified Chinese, Malay and Tamil as well as English.
+- **Encrypted off-host backups**: send `age`-encrypted backups to S3-compatible storage, with hosted recovery guidance ([backups](https://hr.crow.sg/docs/self-hosting/backups/)).
+- **Shared Singpass login for hosted installs**, so a hosted company can sign in with Singpass through a managed relying party; customers still own their Singpass registration.
+- **Reporting navigation** groups reports and export data, and wide Reports and Export data pages use two columns. The demo launches in one step and its work pass downloads as a real PDF.
 
 ### Security
 
+- **One-time account links are scrubbed from error monitoring** (invites, password resets, setup codes), and release images are audited for vulnerabilities with dependency updates tracked.
 - **Server dependencies patched**: `hono` 4.13.20 and `@hono/node-server` 2.1.11 fix moderate advisories in the web framework the server and the demo run on (a backslash in the path read as a separator, middleware skipped for some routes and mounts, `csrf()` not checking hyperlink-auditing requests, form validation skipped for some multipart requests, a crash on a reset WebSocket upgrade). The documentation site's `astro` 7.4.13 fixes two more. One moderate advisory remains, in a development tool that isn't shipped ([known limitations](docs/limitations.md#self-hosting)).
+- **IDs are compared the same whatever their letter case**: an employee or membership ID sent in capitals is now treated exactly like the lowercase ID. Before, it could get past the "you can't change your own record" checks (an HR admin correcting their own attendance, a payroll admin changing their own bank details) and made managers' and employees' own records look like "not found".
+
+### Changed
+
+- **The server runs on Bun** (Hono's Node adapter, same image and compose file) with optional GlitchTip/Sentry tracing, and does less database work under load.
+- **Approving a payroll run** is refused with a clear message when another run of the same month was approved or changed after it was computed and that changes its CPF or SDL: withdraw it, recompute and submit again. An approved run that another run of the month depends on can't be returned to draft; reopen it as an adjustment instead.
+- **Loading claim types** and checking claim caps cost the same number of database queries however many capped claim types an organisation has.
+- **`crowhr restore`** waits up to 2 minutes for the running app to stop and then stops with nothing changed; it has a new `--resume` option, and it no longer deletes the previous files folder until the whole restore has finished. The app container needs a restart policy (the shipped compose file has one).
+- **Developers**: the cross-organisation test sweep counts a route as checked only when a valid request reached its handler, calls nested routes with real parent/child pairs, and repeats the sweep with uppercase IDs. Four new real-PostgreSQL concurrency suites (payroll month, overtime, outbox, restore) run in CI.
 
 ### Fixed
 
@@ -24,6 +43,14 @@ All notable changes to Crow HR are recorded here. Versions follow [semantic vers
 - **Nobody approves two steps of the same request**: a manager who was also an HR admin could approve a claim's manager step and then its HR step. A later step now goes to someone who hasn't approved the request (the other HR admins, then owners), and an earlier approver's decision on it is refused. When nobody else may decide it (one person is the manager, the only HR admin and the only owner), they decide it too and the chain and audit log mark it as a repeat approval, so requests never wait for ever. Migration `0022` adds the mark and applies it to requests already waiting where nobody else holds the step. The API gained `repeatApproval` on request detail tasks ([one person per step](https://hr.crow.sg/docs/approvals/approvals/#one-person-per-step)).
 - **Docs home buttons**: "Set up with an AI agent" had no side padding, so its text touched its border.
 - **The public demo works in Safari**: it never got past sign-in in Safari (and other WebKit browsers), showing "This page failed to load: The demo is still starting". WebKit ran the demo's background worker a second time and the second copy, without a database, answered every request. The worker now starts from a small entry script that nothing else imports, and the demo build fails if one does. **Reset** in Safari also kept the old copy; the page now stops the worker and deletes the copy itself. The demo's browser tests run in WebKit as well as Chromium.
+- **Payroll runs of the same month stay consistent**: two runs for the same employee and month can no longer be submitted for approval at the same moment; exactly one enters review and the other is asked to recompute. SDL is now worked out from each employee's total pay across the month's runs that stand and rounded once, so the levy charged across several runs (including runs for different employees, an adjustment that lowers an earlier bonus, and runs approved without seeing each other) and the CPF EZPay SDL line equal working the month out in one go.
+- **Overtime is checked and priced on the day it was worked**: an overtime claim can no longer be approved after a punch correction leaves the timesheet with less overtime than was claimed (the approver sees the overtime the timesheet shows now). Making a claim, approving it, and punching or correcting the same employee's timesheet take turns, and an HR correction that reopens a timesheet no longer fails while that employee's overtime is being approved. Overtime paid in a later month is classified and priced as on the work date, so a pay rise, pay cut or role change in between no longer turns contractual overtime into automatic statutory pay or the reverse; employees outside the Employment Act no longer get automatic overtime, and when no pay or employment record covers the day, payroll asks for the amount. Typed-in overtime with dates is priced on its work date too.
+- **Claim receipts can't be lost to a race**: a receipt can no longer be deleted at the same moment a claim is saved or submitted with it; either the claim or the delete is refused, and a submitted claim never loses its receipt.
+- **Claims lists show every claim**: My claims and All claims page through every claim (50 a page) instead of stopping at the first 100, and no longer repeat or skip claims that share a date or amount. Sorting by Claim, Amount or Waiting sorts the whole list. The All claims header says whether its amount covers this page or all matching claims, claims ticked to be marked paid always match what you see, and the payment confirmation reports what actually happened.
+- **"Paid this year"** on My claims no longer counts payments dated in the following year.
+- **The claim form keeps your work when claim types can't be loaded**: it shows a "Try again" message instead of saying no claim types are set up, and no longer clears the chosen types when you change the employee. Draft claims in All claims show "Draft" instead of an empty link.
+- **Restores that stop part-way no longer leave a half-restored system**: a restore waits until every running Crow HR process has stopped serving requests and background jobs (coordinated through PostgreSQL, not clocks), keeps the app offline if it is interrupted (crash, full disk, failed file move or upgrade), keeps your previous files and the backup's copies, and `crowhr restore --resume` finishes it. The old app process restarts afterwards instead of continuing with the old encryption key. An uncertain database outcome is never treated as a rollback, a second `--force` restore no longer discards the first one's recovery state, `--secrets-only` can't run alongside another restore, and a start-up error such as a missing encryption key now exits instead of hanging.
+- **Notification emails are sent once**: a slow batch can no longer be sent twice when another replica sweeps meanwhile, and a sender that stalled and answers late can no longer turn a sent email back into a retry. Retry and "sent at" times follow the real send or failure time, one email that can't be built no longer holds up the rest, and a sweep works for at most 45 seconds per tick so a large backlog no longer delays other background jobs.
 
 ## [1.1.1] - 2026-11-15
 

@@ -38,7 +38,7 @@ For setup and sign-in issues, start with the [troubleshooting guide](https://hr.
 
 ## Status
 
-Version 1.1.1 ([changelog](CHANGELOG.md)). Check payroll results before you pay or file.
+Version 1.2.0 ([changelog](CHANGELOG.md)). Check payroll results before you pay or file.
 
 **Built:**
 
