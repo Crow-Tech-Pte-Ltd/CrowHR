@@ -32,6 +32,7 @@ import {
 } from "../db/schema/workflows.ts";
 import { buildActor } from "../employees/access.ts";
 import { defaultPeoplePorts } from "../employees/ports.ts";
+import { isUuidShaped } from "../http/canonical-ids.ts";
 import { seedClaimsOnePerTable } from "../testing/claims-sweep.ts";
 import { seedDocumentsOnePerTable } from "../testing/documents-sweep.ts";
 import { seedPayrollOnePerTable } from "../testing/payroll-sweep.ts";
@@ -316,18 +317,23 @@ describe("cross-organisation isolation", () => {
     // Postgres treats `A1B2…` and `a1b2…` as one UUID: an upper-case ID must not find a foreign record,
     // and must not turn a clean 404 into a 400 or 500.
     const ownerA = await clientAs(app, deps, await seedMember(deps, a.id, { roles: ["owner"] }));
-    const ids = (await foreignIds(deps.db, b.id)).filter((id) => id !== id.toUpperCase());
-    expect(ids.length).toBeGreaterThanOrEqual(6);
-    // The same real parent/child pairs, every ID capitalised: a nested route must still find that the
+    // Only UUIDs are capitalised: other identifiers (session token hashes) are case-sensitive, so
+    // capitalising them would point at a record that doesn't exist and prove nothing.
+    const upper = (id: string) => (isUuidShaped(id) ? id.toUpperCase() : id);
+    // Keep every foreign ID (a nested route's pair needs both of its IDs in the list) and check that
+    // enough of them are UUIDs that actually change spelling.
+    const ids = await foreignIds(deps.db, b.id);
+    expect(ids.filter((id) => upper(id) !== id).length).toBeGreaterThanOrEqual(6);
+    // The same real parent/child pairs, every UUID capitalised: a nested route must still find that the
     // child belongs to its parent in org B, and still answer 404 to org A.
     const pairs = (await realPairsOfB()).map((pair) =>
-      Object.fromEntries(Object.entries(pair).map(([name, id]) => [name, id.toUpperCase()])),
+      Object.fromEntries(Object.entries(pair).map(([name, id]) => [name, upper(id)])),
     );
     expect(pairs.flatMap((pair) => Object.values(pair)).some((id) => id !== id.toLowerCase())).toBe(true);
     const result = await sweepCrossOrg({
       app,
       ownerOfA: ownerA,
-      idsOfB: ids.map((id) => id.toUpperCase()),
+      idsOfB: ids.map(upper),
       relatedIdsOfB: pairs,
     });
     expect(result.untestable).toEqual([]);

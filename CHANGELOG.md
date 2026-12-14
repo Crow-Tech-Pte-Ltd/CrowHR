@@ -4,6 +4,22 @@ All notable changes to Crow HR are recorded here. Versions follow [semantic vers
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-15
+
+Security maintenance for the 1.2.0 image and build tools. Upgrading is `docker compose pull && docker compose up -d`; nothing else changes.
+
+### Security
+
+- **The server image takes Alpine's security fixes at build time**: the pinned Bun base image lagged fixed `busybox` (CVE-2026-140044) and OpenSSL `libssl3`/`libcrypto3` (CVE-2026-107494) packages, so the image now runs `apk upgrade` before adding its own packages.
+- **`cross-spawn` 7.1.2** (CVE-2026-137199, CVE-2026-137197), pulled in by the AI assistant connector's MCP SDK. The advisories concern Windows command lines and didn't apply to the Linux image, but the image audit flagged it.
+- **Build tools**: drizzle-kit's loader uses `esbuild` 0.25 instead of 0.18 (moderate advisory about esbuild's development server, which drizzle-kit doesn't run). The override applies only to that loader, so other tools keep their own esbuild. It doesn't ship in the server image.
+
+### Fixed
+
+- `bun.lock` lists the workspaces at their released version again (it still said 1.1.1 in 1.2.0).
+- **Developers**: the upper-case cross-organisation sweep capitalises only UUIDs (session token hashes are case-sensitive), and the payroll self-earnings upgrade test proves the payroll guard refuses the editor on its own, without the stored exclusion.
+- **Developers**: two public-demo browser tests no longer fail on a busy machine: the slow-boot test leaves slack under its 30-second threshold, and the demo waits up to 20 seconds for the persona picker.
+
 ## [1.2.0] - 2026-12-14
 
 Company branding, a read-only AI assistant connector, report PDFs and exports, help and diagnostics, localisation, dedicated hosting, and a bug-fix pass over payroll, overtime, claims, restores and email delivery. Upgrading from 1.1.x is `docker compose pull && docker compose up -d`: migrations run on start, and the API stays additive (contract 1.2). Back up first, as before every upgrade.

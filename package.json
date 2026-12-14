@@ -1,6 +1,6 @@
 {
   "name": "crowhr",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -12,6 +12,12 @@
     "node": ">=24"
   },
   "packageManager": "bun@1.4.5",
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
+  },
   "scripts": {
     "check": "biome check . && bun run licences:check && bun run typecheck && bun run test && bun run coverage:sg-rules && bun run openapi:check && bun run docs:build",
     "typecheck": "tsc -p packages/sg-rules && tsc -p packages/core && tsc -p packages/core/testing && tsc -p packages/ui && tsc -p apps/server && tsc -p apps/managed-login && tsc -p apps/web && tsc -p e2e && tsc -p apps/docs && tsc -p packages/demo && tsc -p packages/demo/tsconfig.worker.json && tsc -p apps/demo && tsc -p apps/demo/tsconfig.node.json",

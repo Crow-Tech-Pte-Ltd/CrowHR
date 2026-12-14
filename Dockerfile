@@ -74,7 +74,9 @@ RUN find apps packages -name '*.test.ts' -delete \
 # ---------------------------------------------------------------------------------------------
 FROM bun-base AS runtime
 # postgresql17-client: pg_dump/pg_restore/psql matching the postgres:17-alpine server.
-RUN apk add --no-cache postgresql17-client tini \
+# apk upgrade: the pinned base image lags Alpine security fixes (busybox, OpenSSL); take them at build time.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache postgresql17-client tini \
  && addgroup -S -g 10001 crowhr \
  && adduser -S -D -H -u 10001 -G crowhr -s /sbin/nologin crowhr \
  # Named volumes copy the owner and mode of these directories on first use.

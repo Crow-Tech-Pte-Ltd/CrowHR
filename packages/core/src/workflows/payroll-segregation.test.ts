@@ -201,6 +201,12 @@ it.each([
     .from(approvalTasks)
     .where(and(eq(approvalTasks.requestId, request?.id as string), eq(approvalTasks.status, "pending")));
   expect(open.some((task) => task.assigneeMembershipId === editor.membershipId)).toBe(false);
+  // A request opened before the upgrade has no stored exclusion. Clear it, so the refusal below
+  // comes from the payroll guard re-deriving the editor's own earnings, not from the stored list.
+  await deps.db
+    .update(approvalRequests)
+    .set({ excludedDeciderMembershipIds: [] })
+    .where(eq(approvalRequests.id, request?.id as string));
   // A task planted for the editor is still refused at decision time; another owner decides.
   const [planted] = await deps.db
     .insert(approvalTasks)
@@ -217,9 +223,9 @@ it.each([
       createdAt: deps.clock.now(),
     })
     .returning();
-  expect((await self.post(`/api/v1/approvals/tasks/${planted?.id}/decision`, { decision: "approve" })).status).toBe(
-    403,
-  );
+  const refused = await self.post(`/api/v1/approvals/tasks/${planted?.id}/decision`, { decision: "approve" });
+  expect(refused.status).toBe(403);
+  expect(JSON.stringify(await refused.json())).toContain("Your role can't decide this kind of request");
   expect((await p.owner.post(`/api/v1/approvals/tasks/${open[0]?.id}/decision`, { decision: "approve" })).status).toBe(
     200,
   );

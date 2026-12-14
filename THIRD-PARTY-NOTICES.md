@@ -155,7 +155,7 @@ Licences: MIT (258), Apache-2.0 (23), ISC (18), BSD-3-Clause (5), 0BSD (2), BSD-
 | `cookie-signature` | 1.2.2 | MIT | server | <https://github.com/visionmedia/node-cookie-signature> |
 | `cookies` | 0.9.2 | MIT | managed-login | <https://github.com/pillarjs/cookies> |
 | `cors` | 2.8.6 | MIT | server | <https://github.com/expressjs/cors> |
-| `cross-spawn` | 7.0.6 | MIT | server | <https://github.com/moxystudio/node-cross-spawn> |
+| `cross-spawn` | 7.1.2 | MIT | server | <https://github.com/moxystudio/node-cross-spawn> |
 | `date-fns` | 4.4.0 | MIT | web, demo | <https://github.com/date-fns/date-fns> |
 | `date-fns-jalali` | 4.1.0-0 | MIT | web, demo | <https://github.com/date-fns-jalali/date-fns-jalali> |
 | `debug` | 4.4.3 | MIT | server, managed-login | <https://github.com/debug-js/debug> |

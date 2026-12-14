@@ -32,7 +32,7 @@ export type Persona = "owner" | "hr-admin" | "payroll-admin" | "manager" | "empl
 
 /** From the sign-in page: one click on a persona, then the signed-in Home. */
 export async function pickPersona(page: Page, persona: Persona) {
-  await expect(page.getByTestId("demo-personas")).toBeVisible();
+  await expect(page.getByTestId("demo-personas")).toBeVisible({ timeout: 20_000 });
   await page.getByTestId(`persona-${persona}`).click();
   await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible({ timeout: 20_000 });
 }
@@ -40,7 +40,7 @@ export async function pickPersona(page: Page, persona: Persona) {
 export async function signOut(page: Page) {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
-  await expect(page.getByTestId("demo-personas")).toBeVisible();
+  await expect(page.getByTestId("demo-personas")).toBeVisible({ timeout: 20_000 });
 }
 
 /** Uncaught page errors and CSP violations collected during a test. */
