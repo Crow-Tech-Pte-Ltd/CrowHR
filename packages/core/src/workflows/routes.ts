@@ -7,6 +7,7 @@ import type { AppContext, AuthContext } from "../context.ts";
 import { memberships } from "../db/schema/access.ts";
 import { users } from "../db/schema/users.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { createDelegation, delegationInput, delegationOut, listDelegations, revokeDelegation } from "./delegations.ts";
 import { addComment, COMMENT_MAX, decideTask, reassignTask, withdrawRequest } from "./engine.ts";
@@ -31,7 +32,7 @@ import {
   taskListItem,
 } from "./views.ts";
 
-const id = z.object({ id: z.uuid() });
+const id = z.object({ id: uuidId() });
 
 function viewerOf(auth: AuthContext): ReadContext {
   return {
@@ -72,8 +73,8 @@ const decisionBody = z.object({
 });
 
 const decisionResult = z.object({
-  taskId: z.uuid(),
-  requestId: z.uuid(),
+  taskId: uuidId(),
+  requestId: uuidId(),
   outcome: z.enum(["approved", "rejected"]),
   requestStatus: z.enum(["pending", "approved", "rejected", "withdrawn"]),
   replayed: z.boolean(),
@@ -86,7 +87,7 @@ const stepOut = z.object({
 });
 
 const policyOut = z.object({
-  id: z.uuid().nullable(),
+  id: uuidId().nullable(),
   name: z.string(),
   condition: policyConditionSchema.nullable(),
   priority: z.int(),
@@ -130,8 +131,8 @@ const inboxItemOut = z.object({
   actionLabel: z.string(),
   task: z
     .object({
-      id: z.uuid(),
-      requestId: z.uuid(),
+      id: uuidId(),
+      requestId: uuidId(),
       subjectType: z.string(),
       inline: z.boolean(),
       origin: z.enum(["resolved", "delegated", "escalated", "reassigned"]),
@@ -183,7 +184,7 @@ export const approvalsModule = defineModule({
       access: { permission: "approval_tasks:decide" },
       request: {
         body: z.object({
-          taskIds: z.array(z.uuid()).min(1, { error: "Select at least one task." }).max(50),
+          taskIds: z.array(uuidId()).min(1, { error: "Select at least one task." }).max(50),
           decision: decisionBody.shape.decision,
           comment: decisionBody.shape.comment,
         }),
@@ -192,7 +193,7 @@ export const approvalsModule = defineModule({
         200: z.object({
           results: z.array(
             z.object({
-              taskId: z.uuid(),
+              taskId: uuidId(),
               ok: z.boolean(),
               requestStatus: z.enum(["pending", "approved", "rejected", "withdrawn"]).nullable(),
               code: z.string().nullable(),
@@ -227,11 +228,11 @@ export const approvalsModule = defineModule({
       request: {
         params: id,
         body: z.object({
-          toMembershipId: z.uuid({ error: "Choose who should decide instead." }),
+          toMembershipId: uuidId({ error: "Choose who should decide instead." }),
           reason: z.string().trim().min(1, { error: "Say why you're reassigning it." }).max(500),
         }),
       },
-      responses: { 200: z.object({ taskId: z.uuid().nullable(), requestId: z.uuid() }) },
+      responses: { 200: z.object({ taskId: uuidId().nullable(), requestId: uuidId() }) },
       errors: ["not_found", "already_decided", "conflict"],
       example: { body: { toMembershipId: "00000000-0000-7000-8000-000000000001", reason: "On leave" } },
       handler: async ({ c, deps, auth, params, body }) =>
@@ -265,7 +266,7 @@ export const approvalsModule = defineModule({
       summary: "Withdraw my pending request",
       access: "authenticated",
       request: { params: id },
-      responses: { 200: z.object({ requestId: z.uuid(), status: z.literal("withdrawn") }) },
+      responses: { 200: z.object({ requestId: uuidId(), status: z.literal("withdrawn") }) },
       errors: ["not_found", "already_decided"],
       handler: async ({ c, deps, auth, params }) => {
         assertActive(auth);
@@ -281,7 +282,7 @@ export const approvalsModule = defineModule({
         params: id,
         body: z.object({ body: z.string().trim().min(1, { error: "Write a comment." }).max(COMMENT_MAX) }),
       },
-      responses: { 201: z.object({ id: z.uuid() }) },
+      responses: { 201: z.object({ id: uuidId() }) },
       errors: ["not_found"],
       example: { body: { body: "Can you attach the receipt?" } },
       handler: async ({ c, deps, auth, params, body }) => {
@@ -424,7 +425,7 @@ export const approvalsModule = defineModule({
       summary: "List members who can approve or cover",
       description: "Active members of the organisation (name only), for delegate and approver pickers.",
       access: "authenticated",
-      responses: { 200: z.object({ items: z.array(z.object({ membershipId: z.uuid(), name: z.string() })) }) },
+      responses: { 200: z.object({ items: z.array(z.object({ membershipId: uuidId(), name: z.string() })) }) },
       handler: async ({ deps, auth }) => {
         assertActive(auth);
         const rows = await deps.db

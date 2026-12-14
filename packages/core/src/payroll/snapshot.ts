@@ -23,6 +23,7 @@ import {
 } from "../db/schema/payroll.ts";
 import type { Db } from "../db/types.ts";
 import { findAsAt } from "../employees/effective.ts";
+import { canonicalUuid } from "../http/canonical-ids.ts";
 import { approvedHoursItems } from "./approved-hours.ts";
 import { addMonths as addMonthsTo, maxDate, minDate, monthLabel } from "./engine/dates.ts";
 import {
@@ -101,7 +102,8 @@ export async function replacedChain(db: Db, orgId: string, run: PayrollRun): Pro
 
 /** Employees a run pays. Regular: everyone employed in the period except those with an off-cycle final pay that month. */
 export async function runEmployeeIds(db: Db, run: PayrollRun): Promise<string[]> {
-  if (run.employeeIds) return [...run.employeeIds].sort();
+  // A run saved before IDs were canonicalised may hold them in capitals; callers compare as strings.
+  if (run.employeeIds) return run.employeeIds.map(canonicalUuid).sort();
   const employed = await db
     .selectDistinct({ id: tenures.employeeId })
     .from(tenures)
@@ -122,7 +124,7 @@ export async function runEmployeeIds(db: Db, run: PayrollRun): Promise<string[]>
         eq(payrollRuns.offCycleReason, "final_pay"),
       ),
     );
-  const excluded = new Set(finalPay.flatMap((r) => r.employeeIds ?? []));
+  const excluded = new Set(finalPay.flatMap((r) => r.employeeIds ?? []).map(canonicalUuid));
   return employed
     .map((e) => e.id)
     .filter((id) => !excluded.has(id))

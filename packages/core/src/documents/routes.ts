@@ -7,6 +7,7 @@ import { documentRequests, LETTER_KINDS } from "../db/schema/documents.ts";
 import { AppError } from "../errors.ts";
 import { type ExportColumn, toCsvDocument } from "../export/index.ts";
 import { fileResponseHeaders, readBodyLimited } from "../files/uploads.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute, reply } from "../http/route.ts";
 import { submitApproval } from "../workflows/engine.ts";
 import { docActor, isHr } from "./access.ts";
@@ -48,7 +49,7 @@ import {
 import { validateTemplate } from "./templates.ts";
 
 const category = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   systemKey: z.string().nullable(),
   name: z.string(),
   sensitivity: z.enum(["normal", "medical"]),
@@ -80,7 +81,7 @@ const toCategory = (c: CategoryRow): z.input<typeof category> => ({
 });
 
 const version = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   version: z.int(),
   fileName: z.string().nullable(),
   mime: z.string().nullable(),
@@ -88,7 +89,7 @@ const version = z.object({
   sha256: z.string(),
   expiresOn: z.string().nullable(),
   source: z.enum(["upload", "generated"]),
-  templateId: z.uuid().nullable(),
+  templateId: uuidId().nullable(),
   templateVersion: z.int().nullable(),
   asAt: z.string().nullable(),
   createdAt: z.string(),
@@ -96,11 +97,11 @@ const version = z.object({
 });
 
 const documentView = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid(),
+  id: uuidId(),
+  employeeId: uuidId(),
   employeeName: z.string(),
   employeeNumber: z.string(),
-  category: z.object({ id: z.uuid(), name: z.string(), sensitivity: z.enum(["normal", "medical"]) }),
+  category: z.object({ id: uuidId(), name: z.string(), sensitivity: z.enum(["normal", "medical"]) }),
   title: z.string(),
   notes: z.string().nullable(),
   expiresOn: z.string().nullable(),
@@ -110,7 +111,7 @@ const documentView = z.object({
   previousVersions: z.array(version).meta({ description: "Superseded versions (HR only)." }),
   acknowledgement: z
     .object({
-      id: z.uuid(),
+      id: uuidId(),
       status: z.enum(["requested", "acknowledged"]),
       requestedAt: z.string(),
       acknowledgedAt: z.string().nullable(),
@@ -125,27 +126,27 @@ const documentView = z.object({
 });
 
 const template = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   kind: z.enum(LETTER_KINDS),
   name: z.string(),
   bodyMd: z.string(),
   version: z.int(),
   active: z.boolean(),
-  targetCategoryId: z.uuid(),
+  targetCategoryId: uuidId(),
   fields: z.array(z.string()),
   usesSalary: z.boolean(),
   updatedAt: z.string(),
 });
 
 const missing = z.object({ id: z.string(), label: z.string(), where: z.string() });
-const idParam = z.object({ id: z.uuid() });
+const idParam = z.object({ id: uuidId() });
 const reasonBody = z.object({ reason: z.string().trim().min(1, "Say why.").max(300) });
 
 const ackRow = z.object({
-  id: z.uuid(),
-  documentId: z.uuid(),
+  id: uuidId(),
+  documentId: uuidId(),
   documentTitle: z.string(),
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   employeeName: z.string(),
   employeeNumber: z.string(),
   version: z.int(),
@@ -284,8 +285,8 @@ export const documentsModule = defineModule({
       request: {
         query: z.object({
           status: z.enum(["outstanding", "completed"]).optional(),
-          documentId: z.uuid().optional(),
-          employeeId: z.uuid().optional(),
+          documentId: uuidId().optional(),
+          employeeId: uuidId().optional(),
           format: z.enum(["json", "csv"]).default("json"),
         }),
       },
@@ -314,11 +315,11 @@ export const documentsModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              id: z.uuid(),
-              documentId: z.uuid(),
+              id: uuidId(),
+              documentId: uuidId(),
               documentTitle: z.string(),
               category: z.string(),
-              employeeId: z.uuid(),
+              employeeId: uuidId(),
               employeeName: z.string(),
               reason: z.string(),
               reviewFrom: z.string(),
@@ -421,7 +422,7 @@ export const documentsModule = defineModule({
       request: { body: generateInput },
       responses: {
         200: z.object({
-          documentId: z.uuid().nullable(),
+          documentId: uuidId().nullable(),
           missing: z.array(missing),
           values: z.record(z.string(), z.string()),
           blocks: z.array(z.record(z.string(), z.unknown())),
@@ -452,11 +453,11 @@ export const documentsModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              id: z.uuid(),
+              id: uuidId(),
               kind: z.enum(LETTER_KINDS),
               purpose: z.string().nullable(),
               status: z.enum(["pending", "approved", "rejected", "withdrawn"]),
-              documentId: z.uuid().nullable(),
+              documentId: uuidId().nullable(),
               createdAt: z.string(),
             }),
           ),
@@ -492,7 +493,7 @@ export const documentsModule = defineModule({
           purpose: z.string().trim().min(1, "Say what the letter is for, e.g. a visa or a bank loan.").max(200),
         }),
       },
-      responses: { 201: z.object({ id: z.uuid(), status: z.literal("pending") }) },
+      responses: { 201: z.object({ id: uuidId(), status: z.literal("pending") }) },
       handler: async ({ c, deps, auth, body }) => {
         if (!auth.employeeId || auth.membershipStatus !== "active")
           throw new AppError(
@@ -547,7 +548,7 @@ export const documentsModule = defineModule({
       description:
         "Served with the detected type, `Content-Disposition: attachment` (images and PDFs may be viewed inline with `inline=1`), `X-Content-Type-Options: nosniff` and a sandbox CSP. 404 for anyone who may not see it.",
       access: { permission: "documents:read" },
-      request: { params: idParam, query: z.object({ version: z.uuid().optional(), inline: z.enum(["1"]).optional() }) },
+      request: { params: idParam, query: z.object({ version: uuidId().optional(), inline: z.enum(["1"]).optional() }) },
       responses: { 200: { description: "The file", contentType: "application/octet-stream" } },
       errors: ["not_found"],
       handler: async ({ c, deps, params, query }) => {

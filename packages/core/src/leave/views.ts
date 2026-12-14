@@ -24,6 +24,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { displayName } from "../employees/records.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { activeDelegationsFrom, resolveRule } from "../workflows/engine.ts";
 import { ensureLeaveSetup, NEEDS_CHILD_CODES, PER_CHILD_CODES } from "./defaults.ts";
 import { isoDate, type LeaveActor } from "./service.ts";
@@ -31,7 +32,7 @@ import { isoDate, type LeaveActor } from "./service.ts";
 /** Read models for the leave API (requests, calendar, children, holidays). */
 
 export const typeView = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   code: z.string(),
   name: z.string(),
   statutoryCode: z.string().nullable(),
@@ -69,9 +70,9 @@ export function toTypeView(t: LeaveType): z.input<typeof typeView> {
 }
 
 export const requestView = z.object({
-  id: z.uuid(),
-  employee: z.object({ id: z.uuid(), name: z.string() }),
-  type: z.object({ id: z.uuid(), code: z.string(), name: z.string() }),
+  id: uuidId(),
+  employee: z.object({ id: uuidId(), name: z.string() }),
+  type: z.object({ id: uuidId(), code: z.string(), name: z.string() }),
   startDate: z.string(),
   endDate: z.string(),
   startSession: z.enum(["full", "am", "pm"]),
@@ -80,12 +81,12 @@ export const requestView = z.object({
   quantity: z.number(),
   reason: z.string().nullable(),
   status: z.enum(["pending", "approved", "rejected", "withdrawn", "cancellation_pending", "cancelled"]),
-  child: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  child: z.object({ id: uuidId(), name: z.string() }).nullable(),
   attachments: z.array(
-    z.object({ id: z.uuid(), filename: z.string(), contentType: z.string(), sizeBytes: z.number() }),
+    z.object({ id: uuidId(), filename: z.string(), contentType: z.string(), sizeBytes: z.number() }),
   ),
-  approvalRequestId: z.uuid().nullable(),
-  cancellationRequestId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
+  cancellationRequestId: uuidId().nullable(),
   onBehalf: z.boolean(),
   cancelReason: z.string().nullable(),
   createdAt: z.string(),
@@ -170,7 +171,7 @@ export async function toRequestViews(
 }
 
 export const requestListQuery = z.object({
-  employeeId: z.uuid().optional(),
+  employeeId: uuidId().optional(),
   status: z
     .string()
     .optional()
@@ -307,7 +308,7 @@ export const calendarView = z.object({
   holidays: z.array(z.object({ date: z.string(), name: z.string() })),
   people: z.array(
     z.object({
-      employeeId: z.uuid(),
+      employeeId: uuidId(),
       name: z.string(),
       self: z.boolean(),
       entries: z.array(
@@ -318,7 +319,7 @@ export const calendarView = z.object({
           /** The leave type, or "On leave" when the viewer may not see it. */
           label: z.string(),
           typeCode: z.string().nullable(),
-          requestId: z.uuid().nullable(),
+          requestId: uuidId().nullable(),
         }),
       ),
     }),
@@ -471,7 +472,7 @@ export async function teamCalendar(
 
 export const childInput = z
   .object({
-    employeeId: z.uuid().optional(),
+    employeeId: uuidId().optional(),
     name: z.string().trim().min(1, 'Enter the child\'s name (or "Baby" before birth).').max(80),
     birthDate: isoDate.nullish(),
     expectedDeliveryDate: isoDate.nullish(),
@@ -487,8 +488,8 @@ export const childInput = z
   });
 
 export const childView = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid(),
+  id: uuidId(),
+  employeeId: uuidId(),
   name: z.string(),
   birthDate: z.string().nullable(),
   expectedDeliveryDate: z.string().nullable(),

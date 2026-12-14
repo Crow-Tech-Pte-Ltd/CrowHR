@@ -18,6 +18,7 @@ import {
 import type { AppDeps } from "../deps.ts";
 import { addDays } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { employmentOn, loadEmployeesTime } from "../leave/calendar.ts";
 import { todaySg } from "../leave/views.ts";
@@ -56,7 +57,7 @@ import { mondayOf, paidMinutes, sgTime, weekDates } from "./time.ts";
 
 /** HTTP surface of scheduling (`/api/v1/scheduling`). */
 
-const id = z.object({ id: z.uuid() });
+const id = z.object({ id: uuidId() });
 
 function actorOf(c: AppContext, auth: AuthContext): SchedulingActor {
   return { orgId: auth.orgId, membershipId: auth.membershipId, employeeId: auth.employeeId, audit: auditContext(c) };
@@ -93,8 +94,8 @@ const conflict = z.object({
 });
 
 const shiftView = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid().nullable(),
+  id: uuidId(),
+  employeeId: uuidId().nullable(),
   kind: z.enum(["shift", "rest"]),
   date: z.string(),
   startsAt: z.string().nullable(),
@@ -103,7 +104,7 @@ const shiftView = z.object({
   end: z.string().nullable(),
   breakMinutes: z.number(),
   paidMinutes: z.number(),
-  templateId: z.uuid().nullable(),
+  templateId: uuidId().nullable(),
   templateCode: z.string().nullable(),
   colour: z.enum(SHIFT_COLOURS),
   note: z.string().nullable(),
@@ -114,10 +115,10 @@ const shiftView = z.object({
 
 const rosterView = z.object({
   roster: z.object({
-    id: z.uuid().nullable(),
+    id: uuidId().nullable(),
     weekStart: z.string(),
-    locationId: z.uuid().nullable(),
-    departmentId: z.uuid().nullable(),
+    locationId: uuidId().nullable(),
+    departmentId: uuidId().nullable(),
     scopeLabel: z.string(),
     status: z.enum(["none", "draft", "published"]),
     version: z.number(),
@@ -129,7 +130,7 @@ const rosterView = z.object({
   days: z.array(z.object({ date: z.string(), holiday: z.string().nullable(), minutes: z.number() })),
   employees: z.array(
     z.object({
-      id: z.uuid(),
+      id: uuidId(),
       name: z.string(),
       employeeNumber: z.string(),
       schedule: z.enum(["fixed", "shift"]).nullable(),
@@ -141,16 +142,16 @@ const rosterView = z.object({
   ),
   shifts: z.array(shiftView),
   toAcknowledge: z.array(
-    z.object({ shiftId: z.uuid(), kind: z.string(), employeeName: z.string(), date: z.string(), message: z.string() }),
+    z.object({ shiftId: uuidId(), kind: z.string(), employeeName: z.string(), date: z.string(), message: z.string() }),
   ),
 });
 
-const savedShift = z.object({ id: z.uuid(), rosterId: z.uuid(), updatedAt: z.string() });
+const savedShift = z.object({ id: uuidId(), rosterId: uuidId(), updatedAt: z.string() });
 
 const rosterQuery = z.object({
   weekStart: isoDate,
-  locationId: z.uuid().optional(),
-  departmentId: z.uuid().optional(),
+  locationId: uuidId().optional(),
+  departmentId: uuidId().optional(),
 });
 
 /** Edit view for editors with an eligible team member; the published copy for staff on the roster; else 404. */
@@ -207,8 +208,8 @@ const refOfRoster = (r: { weekStart: string; locationId: string | null; departme
 });
 
 const myShift = z.object({
-  id: z.uuid(),
-  rosterId: z.uuid(),
+  id: uuidId(),
+  rosterId: uuidId(),
   scopeLabel: z.string(),
   date: z.string(),
   kind: z.enum(["shift", "rest"]),
@@ -223,7 +224,7 @@ const myShift = z.object({
 });
 
 const meView = z.object({
-  employeeId: z.uuid().nullable(),
+  employeeId: uuidId().nullable(),
   from: z.string(),
   to: z.string(),
   shifts: z.array(myShift),
@@ -340,7 +341,7 @@ async function mySchedule(deps: AppDeps, auth: AuthContext, from: string, to: st
   };
 }
 
-const scopeOption = z.object({ id: z.uuid(), name: z.string() });
+const scopeOption = z.object({ id: uuidId(), name: z.string() });
 
 export const schedulingModule = defineModule({
   name: "scheduling",
@@ -366,7 +367,7 @@ export const schedulingModule = defineModule({
       summary: "Create a shift template",
       access: { permission: "shift_templates:update" },
       request: { body: templateInput },
-      responses: { 201: z.object({ id: z.uuid() }) },
+      responses: { 201: z.object({ id: uuidId() }) },
       errors: ["conflict", "not_found"],
       handler: async ({ c, deps, auth, body }) => ({ id: await createTemplate(deps, actorOf(c, auth), body) }),
     }),
@@ -439,14 +440,14 @@ export const schedulingModule = defineModule({
         200: z.object({
           locations: z.array(scopeOption),
           departments: z.array(scopeOption),
-          mine: z.object({ locationId: z.uuid().nullable(), departmentId: z.uuid().nullable() }),
+          mine: z.object({ locationId: uuidId().nullable(), departmentId: uuidId().nullable() }),
           /**
            * Locations where people work rostered shifts: first those with shifts on a roster, then
            * those where someone working there today is on a shift work schedule, each in `locations`
            * order. An editor whose own location is neither (an owner at a head office of fixed-week
            * staff) can open on the first, which has a roster to look at.
            */
-          rosteredLocationIds: z.array(z.uuid()),
+          rosteredLocationIds: z.array(uuidId()),
           canEdit: z.boolean(),
         }),
       },
@@ -539,7 +540,7 @@ export const schedulingModule = defineModule({
       summary: "Open (or create) the draft roster for a scope and week",
       access: { permission: "rosters:create" },
       request: { body: rosterRefSchema },
-      responses: { 200: z.object({ id: z.uuid() }) },
+      responses: { 200: z.object({ id: uuidId() }) },
       errors: ["not_found"],
       crossOrgExempt: "addresses a roster by scope and week, not by record id",
       handler: async ({ c, deps, auth, grant, body }) => ({

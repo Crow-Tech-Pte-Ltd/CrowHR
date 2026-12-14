@@ -197,12 +197,11 @@ describe("cross-organisation isolation", () => {
   });
   afterAll(() => t.close());
 
-  it("answers 404 on every routed record of another organisation, as an owner", async () => {
-    const ownerA = await clientAs(app, deps, await seedMember(deps, a.id, { roles: ["owner"] }));
-    const ids = await foreignIds(deps.db, b.id);
-    expect(ids.length).toBeGreaterThanOrEqual(6);
-    // Real parent/child pairs of org B for every nested route, so a handler that only leaks a record
-    // that truly belongs to its parent is caught (unrelated foreign IDs would never meet).
+  /**
+   * Real parent/child pairs of org B for every nested route, so a handler that only leaks a record
+   * that truly belongs to its parent is caught (unrelated foreign IDs would never meet).
+   */
+  const realPairsOfB = async () => {
     const pair = async (rows: Promise<{ a: string; b: string }[]>, a: string, b: string) =>
       (await rows).map((r) => ({ [a]: r.a, [b]: r.b }));
     const ofB = <T extends { orgId: unknown }>(table: T) => eq(table.orgId as never, b.id);
@@ -258,28 +257,39 @@ describe("cross-organisation isolation", () => {
         "sessionId",
       )),
     ];
+    return relatedIdsOfB;
+  };
+
+  /** Routes whose path holds a parent and a child ID: the sweep must call each with a real pair of org B's. */
+  const ROUTES_WITH_PAIRS = [
+    "DELETE /api/v1/members/:id/sessions/:sessionId",
+    "DELETE /api/v1/payroll/runs/:runId/items/:itemId",
+    "GET /api/v1/leave/requests/:id/attachments/:attachmentId",
+    "GET /api/v1/payroll/runs/:runId/employees/:employeeId",
+    "GET /api/v1/payroll/runs/:runId/payslips/:payslipId",
+    "GET /api/v1/payroll/runs/:runId/payslips/:payslipId/pdf",
+    "PATCH /api/v1/employees/:id/work-passes/:passId",
+    "POST /api/v1/employees/:id/events/:eventId/cancel",
+    "PUT /api/v1/payroll/runs/:runId/items/:itemId",
+  ];
+  const routesWithRealPairs = (exercised: Record<string, { related: number }>) =>
+    Object.entries(exercised)
+      .filter(([, e]) => e.related > 0)
+      .map(([name]) => name)
+      .sort();
+
+  it("answers 404 on every routed record of another organisation, as an owner", async () => {
+    const ownerA = await clientAs(app, deps, await seedMember(deps, a.id, { roles: ["owner"] }));
+    const ids = await foreignIds(deps.db, b.id);
+    expect(ids.length).toBeGreaterThanOrEqual(6);
+    const relatedIdsOfB = await realPairsOfB();
     const result = await sweepCrossOrg({ app, ownerOfA: ownerA, idsOfB: ids, relatedIdsOfB });
     expect(result.untestable).toEqual([]);
     expect(result.failures).toEqual([]);
     expect(result.checked.length).toBeGreaterThan(10);
     // Every route with a parent and a child ID in its path was called with a real pair of org B's.
     expect(result.nestedWithoutPairs).toEqual([]);
-    expect(
-      Object.entries(result.exercised)
-        .filter(([, e]) => e.related > 0)
-        .map(([name]) => name)
-        .sort(),
-    ).toEqual([
-      "DELETE /api/v1/members/:id/sessions/:sessionId",
-      "DELETE /api/v1/payroll/runs/:runId/items/:itemId",
-      "GET /api/v1/leave/requests/:id/attachments/:attachmentId",
-      "GET /api/v1/payroll/runs/:runId/employees/:employeeId",
-      "GET /api/v1/payroll/runs/:runId/payslips/:payslipId",
-      "GET /api/v1/payroll/runs/:runId/payslips/:payslipId/pdf",
-      "PATCH /api/v1/employees/:id/work-passes/:passId",
-      "POST /api/v1/employees/:id/events/:eventId/cancel",
-      "PUT /api/v1/payroll/runs/:runId/items/:itemId",
-    ]);
+    expect(routesWithRealPairs(result.exercised)).toEqual(ROUTES_WITH_PAIRS);
     // The structure mutation routes take a kind and a record ID: both must have been exercised
     // with a valid kind (an earlier sweep counted them as checked while every request failed validation).
     expect(result.checked).toEqual(
@@ -301,6 +311,31 @@ describe("cross-organisation isolation", () => {
       "POST /api/v1/people/imports/:kind/preview",
     ]);
   }, 240_000); // Sweeps every routed record of every module (~26 s alone; documents added ~15 routes and 8 tables, and under a full parallel run it needs headroom).
+
+  it("answers 404 for another organisation's records however the IDs are capitalised", async () => {
+    // Postgres treats `A1B2…` and `a1b2…` as one UUID: an upper-case ID must not find a foreign record,
+    // and must not turn a clean 404 into a 400 or 500.
+    const ownerA = await clientAs(app, deps, await seedMember(deps, a.id, { roles: ["owner"] }));
+    const ids = (await foreignIds(deps.db, b.id)).filter((id) => id !== id.toUpperCase());
+    expect(ids.length).toBeGreaterThanOrEqual(6);
+    // The same real parent/child pairs, every ID capitalised: a nested route must still find that the
+    // child belongs to its parent in org B, and still answer 404 to org A.
+    const pairs = (await realPairsOfB()).map((pair) =>
+      Object.fromEntries(Object.entries(pair).map(([name, id]) => [name, id.toUpperCase()])),
+    );
+    expect(pairs.flatMap((pair) => Object.values(pair)).some((id) => id !== id.toLowerCase())).toBe(true);
+    const result = await sweepCrossOrg({
+      app,
+      ownerOfA: ownerA,
+      idsOfB: ids.map((id) => id.toUpperCase()),
+      relatedIdsOfB: pairs,
+    });
+    expect(result.untestable).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(result.checked.length).toBeGreaterThan(10);
+    expect(result.nestedWithoutPairs).toEqual([]);
+    expect(routesWithRealPairs(result.exercised)).toEqual(ROUTES_WITH_PAIRS);
+  }, 240_000);
 
   it("orgScope never returns another organisation's row", async () => {
     const [m] = await deps.db.select().from(memberships).where(orgScope(deps.db, b.id).where(memberships));

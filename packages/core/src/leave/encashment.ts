@@ -12,6 +12,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { findAsAt, inForceOn } from "../employees/effective.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import type { EncashmentSource } from "../payroll/ports.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import type { SubjectAdapter } from "../workflows/types.ts";
@@ -21,14 +22,14 @@ import { ensureLeaveSetup } from "./defaults.ts";
 import { getType, type LeaveActor, lockEmployeeLeave } from "./service.ts";
 
 export const encashmentInput = z.object({
-  employeeId: z.uuid().optional(),
-  leaveTypeId: z.uuid(),
+  employeeId: uuidId().optional(),
+  leaveTypeId: uuidId(),
   days: z
     .number()
     .positive()
     .max(365)
     .refine((n) => Number.isInteger(n * 2), "Use whole or half days (or hours for an hourly balance)."),
-  ledgerEntryId: z.uuid().optional(),
+  ledgerEntryId: uuidId().optional(),
   workingDaysPerWeek: z
     .number()
     .min(0.5)
@@ -37,9 +38,9 @@ export const encashmentInput = z.object({
     .optional(),
 });
 export const encashmentView = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid(),
-  leaveTypeId: z.uuid(),
+  id: uuidId(),
+  employeeId: uuidId(),
+  leaveTypeId: uuidId(),
   leaveYear: z.number(),
   unit: z.enum(["days", "hours"]),
   quantity: z.number(),
@@ -47,12 +48,12 @@ export const encashmentView = z.object({
   rateText: z.string(),
   rateDate: z.string(),
   status: z.enum(["pending", "approved", "rejected", "withdrawn", "reserved", "paid"]),
-  approvalRequestId: z.uuid().nullable(),
-  payrollRunId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
+  payrollRunId: uuidId().nullable(),
 });
 export const encashmentCandidateView = z.object({
-  ledgerEntryId: z.uuid(),
-  leaveTypeId: z.uuid(),
+  ledgerEntryId: uuidId(),
+  leaveTypeId: uuidId(),
   leaveYear: z.number(),
   unit: z.enum(["days", "hours"]),
   quantity: z.number(),

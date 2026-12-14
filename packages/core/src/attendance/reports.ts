@@ -7,6 +7,7 @@ import { tenures } from "../db/schema/employees.ts";
 import type { Db } from "../db/types.ts";
 import { isIsoDate } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { toCsv } from "../leave/outputs.ts";
 import { timesheets, totalsOf } from "./timesheet.ts";
 
@@ -18,7 +19,7 @@ export const MAX_REPORT_DAYS = 62;
 export const summaryQuery = z.object({ from: isoDate, to: isoDate });
 
 export const summaryRow = z.object({
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   name: z.string(),
   daysWorked: z.number(),
   workedMinutes: z.number(),

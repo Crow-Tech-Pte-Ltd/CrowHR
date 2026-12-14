@@ -18,6 +18,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { displayName } from "../employees/records.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { loadEmployeesTime } from "../leave/calendar.ts";
 import { notify } from "../notifications/notify.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
@@ -37,9 +38,9 @@ import { dayLabel, rangeLabel } from "./time.ts";
 export const swapInput = z
   .object({
     kind: z.enum(["swap", "giveaway", "pickup"]),
-    shiftId: z.uuid(),
-    peerEmployeeId: z.uuid().nullable().default(null),
-    peerShiftId: z.uuid().nullable().default(null),
+    shiftId: uuidId(),
+    peerEmployeeId: uuidId().nullable().default(null),
+    peerShiftId: uuidId().nullable().default(null),
     note: z.string().trim().max(200, "Keep the note to 200 characters.").nullable().default(null),
   })
   .superRefine((v, ctx) => {
@@ -52,17 +53,17 @@ export const swapInput = z
   });
 
 export const swapView = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   kind: z.enum(["swap", "giveaway", "pickup"]),
   status: z.enum(["pending_peer", "pending_approval", "approved", "rejected", "declined", "cancelled", "expired"]),
   direction: z.enum(["outgoing", "incoming", "other"]),
-  requester: z.object({ id: z.uuid(), name: z.string() }),
-  peer: z.object({ id: z.uuid(), name: z.string() }).nullable(),
-  shift: z.object({ id: z.uuid(), date: z.string(), time: z.string() }),
-  peerShift: z.object({ id: z.uuid(), date: z.string(), time: z.string() }).nullable(),
+  requester: z.object({ id: uuidId(), name: z.string() }),
+  peer: z.object({ id: uuidId(), name: z.string() }).nullable(),
+  shift: z.object({ id: uuidId(), date: z.string(), time: z.string() }),
+  peerShift: z.object({ id: uuidId(), date: z.string(), time: z.string() }).nullable(),
   note: z.string().nullable(),
   reason: z.string().nullable(),
-  approvalRequestId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
   createdAt: z.string(),
   expiresAt: z.string(),
 });

@@ -1,5 +1,6 @@
 import type { AppContext } from "../context.ts";
 import { AppError } from "../errors.ts";
+import { sameUuid } from "../http/canonical-ids.ts";
 
 /**
  * Segregation of duties (access-control "Self-service and segregation of duties"): nobody
@@ -8,7 +9,7 @@ import { AppError } from "../errors.ts";
  */
 export function assertNotSelfChange(c: AppContext, targetEmployeeId: string, what: "compensation" | "bank_details") {
   const auth = c.get("auth");
-  if (auth?.employeeId && auth.employeeId === targetEmployeeId) {
+  if (sameUuid(auth?.employeeId, targetEmployeeId)) {
     throw new AppError(
       "self_change_requires_approval",
       what === "compensation"

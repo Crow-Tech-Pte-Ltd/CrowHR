@@ -8,6 +8,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { isIsoDate } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import type { CountedDay } from "./calendar.ts";
 import { ensureLeaveSetup } from "./defaults.ts";
 
@@ -38,13 +39,13 @@ export const attachmentInput = z.object({
 });
 
 export const quoteInput = z.object({
-  employeeId: z.uuid().optional(),
-  leaveTypeId: z.uuid({ message: "Choose a leave type." }),
+  employeeId: uuidId().optional(),
+  leaveTypeId: uuidId({ message: "Choose a leave type." }),
   startDate: isoDate,
   endDate: isoDate,
   startSession: sessionSchema.default("full"),
   endSession: sessionSchema.default("full"),
-  childId: z.uuid().nullish(),
+  childId: uuidId().nullish(),
 });
 
 export const applyInput = quoteInput.extend({

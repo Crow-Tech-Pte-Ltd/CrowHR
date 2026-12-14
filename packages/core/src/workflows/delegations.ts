@@ -8,6 +8,7 @@ import { users } from "../db/schema/users.ts";
 import { delegations } from "../db/schema/workflows.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { approverDirectory } from "./directory.ts";
 import { applyDelegationsToOpenTasks, closeEndedDelegations } from "./engine.ts";
 
@@ -16,8 +17,8 @@ const isoDate = z.iso.date({ error: "Use a date like 2026-12-01." });
 export const delegationInput = z
   .object({
     /** Omit to set your own. hr_admins and owners may set it for anyone. */
-    fromMembershipId: z.uuid().optional(),
-    toMembershipId: z.uuid({ error: "Choose who covers for you." }),
+    fromMembershipId: uuidId().optional(),
+    toMembershipId: uuidId({ error: "Choose who covers for you." }),
     startsOn: isoDate,
     endsOn: isoDate,
     subjectTypes: z
@@ -33,9 +34,9 @@ export const delegationInput = z
 export type DelegationInput = z.output<typeof delegationInput>;
 
 export const delegationOut = z.object({
-  id: z.uuid(),
-  from: z.object({ membershipId: z.uuid(), name: z.string() }),
-  to: z.object({ membershipId: z.uuid(), name: z.string() }),
+  id: uuidId(),
+  from: z.object({ membershipId: uuidId(), name: z.string() }),
+  to: z.object({ membershipId: uuidId(), name: z.string() }),
   startsOn: z.iso.date(),
   endsOn: z.iso.date(),
   subjectTypes: z.array(z.string()).nullable(),

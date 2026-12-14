@@ -14,6 +14,7 @@ import { findAsAt } from "../employees/effective.ts";
 import { displayName } from "../employees/records.ts";
 import { isUniqueViolation } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { employmentOn, loadEmployeeTime, scheduleOn } from "../leave/calendar.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import { approvedCovering, canonicalId, lockEmployeeAttendance, overtimeLockedError } from "./locks.ts";
@@ -36,7 +37,7 @@ export interface OvertimeActor {
 const isoDate = z.string().refine(isIsoDate, { message: "Use the date format YYYY-MM-DD, like 2026-11-12." });
 
 export const claimInput = z.object({
-  employeeId: z.uuid().optional(),
+  employeeId: uuidId().optional(),
   date: isoDate,
   minutes: z
     .int()
@@ -46,8 +47,8 @@ export const claimInput = z.object({
 });
 
 export const claimView = z.object({
-  id: z.uuid(),
-  employee: z.object({ id: z.uuid(), name: z.string() }),
+  id: uuidId(),
+  employee: z.object({ id: uuidId(), name: z.string() }),
   date: z.string(),
   computedMinutes: z.number(),
   claimedMinutes: z.number(),
@@ -55,7 +56,7 @@ export const claimView = z.object({
   statutory: z.boolean(),
   reason: z.string().nullable(),
   status: z.enum(["pending", "approved", "rejected", "withdrawn"]),
-  approvalRequestId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
 });
@@ -348,7 +349,7 @@ export async function setClaimStatus(
 }
 
 export const claimListQuery = z.object({
-  employeeId: z.uuid().optional(),
+  employeeId: uuidId().optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   status: z.enum(["pending", "approved", "rejected", "withdrawn"]).optional(),

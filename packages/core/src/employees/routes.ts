@@ -3,6 +3,7 @@ import { revealSensitive } from "../access/nric.ts";
 import { sensitive } from "../access/sensitivity.ts";
 import { AppError } from "../errors.ts";
 import { XLSX_CONTENT_TYPE } from "../export/xlsx.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { csvEnum, listQuery } from "../http/list.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { WORK_PASS_TYPES } from "../organisation/statutory.ts";
@@ -55,14 +56,14 @@ import {
 } from "./schemas.ts";
 import { addWorkPass, updateWorkPass } from "./work-pass.ts";
 
-const idParam = z.object({ id: z.uuid() });
+const idParam = z.object({ id: uuidId() });
 
 const directoryFilters = {
-  departmentId: z.uuid().optional(),
-  teamId: z.uuid().optional(),
-  locationId: z.uuid().optional(),
-  costCentreId: z.uuid().optional(),
-  managerId: z.uuid().optional(),
+  departmentId: uuidId().optional(),
+  teamId: uuidId().optional(),
+  locationId: uuidId().optional(),
+  costCentreId: uuidId().optional(),
+  managerId: uuidId().optional(),
   status: csvEnum(EMPLOYEE_STATUSES),
   scope: z.enum(["all", "team"]).optional(),
 };
@@ -292,7 +293,7 @@ export const employeesModule = defineModule({
       path: "/:id/events/:eventId/cancel",
       summary: "Cancel a scheduled lifecycle event",
       access: { permission: "employment:read" },
-      request: { params: z.object({ id: z.uuid(), eventId: z.uuid() }) },
+      request: { params: z.object({ id: uuidId(), eventId: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, params }) => {
@@ -396,7 +397,7 @@ export const employeesModule = defineModule({
       path: "/:id/work-passes/:passId",
       summary: "Update or cancel a work pass",
       access: { permission: "work_pass:update" },
-      request: { params: z.object({ id: z.uuid(), passId: z.uuid() }), body: workPassPatch },
+      request: { params: z.object({ id: uuidId(), passId: uuidId() }), body: workPassPatch },
       responses: { 200: workPassSchema },
       errors: ["not_found"],
       handler: async ({ c, deps, params, body }) => {
@@ -523,7 +524,7 @@ export const peopleModule = defineModule({
       summary: "Complete, skip (with reason) or reopen a checklist item",
       example: { body: { action: "done" } },
       access: "authenticated",
-      request: { params: z.object({ itemId: z.uuid() }), body: completeItemInput },
+      request: { params: z.object({ itemId: uuidId() }), body: completeItemInput },
       responses: { 204: null },
       errors: ["not_found", "forbidden", "conflict"],
       handler: async ({ c, deps, params, body }) => {
@@ -580,7 +581,7 @@ export const peopleModule = defineModule({
       path: "/me/change-requests/:requestId/cancel",
       summary: "Withdraw my pending change request",
       access: "authenticated",
-      request: { params: z.object({ requestId: z.uuid() }) },
+      request: { params: z.object({ requestId: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, params }) => {
@@ -626,7 +627,7 @@ export const peopleModule = defineModule({
       path: "/imports/:jobId",
       summary: "Get an import preview",
       access: { permission: "employment:read" },
-      request: { params: z.object({ jobId: z.uuid() }) },
+      request: { params: z.object({ jobId: uuidId() }) },
       responses: { 200: importPreviewSchema },
       errors: ["not_found"],
       handler: async ({ c, deps, params }) => getImport(deps, actorFrom(c).actor, params.jobId),
@@ -636,7 +637,7 @@ export const peopleModule = defineModule({
       path: "/imports/:jobId/commit",
       summary: "Confirm an import: all rows in one transaction, or none",
       access: { permission: "employment:read" },
-      request: { params: z.object({ jobId: z.uuid() }) },
+      request: { params: z.object({ jobId: uuidId() }) },
       responses: { 200: importPreviewSchema },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, params }) => {

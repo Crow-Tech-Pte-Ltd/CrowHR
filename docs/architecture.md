@@ -76,11 +76,12 @@ A module is a directory under `packages/core/src/<module>/` (`employees/`, `leav
 ```ts
 // packages/core/src/teams/routes.ts
 import { z } from "zod";
+import { uuidId } from "../http/canonical-ids.ts";
 import { csvEnum, listQuery, orderByFor, pageOf, toLimitOffset } from "../http/list.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { AppError } from "../errors.ts";
 
-const team = z.object({ id: z.uuid(), name: z.string(), status: z.enum(["active", "archived"]) });
+const team = z.object({ id: uuidId(), name: z.string(), status: z.enum(["active", "archived"]) });
 
 export const teamsModule = defineModule({
   name: "teams",
@@ -103,7 +104,7 @@ export const teamsModule = defineModule({
       path: "/:id",
       summary: "Get a team",
       access: { permission: "org_structure:read" },
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 200: team },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -115,6 +116,8 @@ export const teamsModule = defineModule({
   ],
 });
 ```
+
+Declare every record ID in a request with `uuidId()`, never a bare `z.uuid()`: Postgres compares UUIDs case-insensitively but the services compare strings, so `uuidId()` hands handlers the lowercase form (a test fails on `z.uuid()` in route schemas). A map keyed by ID uses `uuidRecord(value)`. Text that only looks like an ID (a provider's client ID, a payment reference) stays `z.string()`.
 
 Then add one line to `V1_MODULES` in `packages/core/src/app.ts` (`teamsModule,`), run `bun run openapi:generate`, and commit the updated snapshot.
 

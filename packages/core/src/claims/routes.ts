@@ -3,6 +3,7 @@ import { CLAIM_STATUSES } from "../db/schema/claims.ts";
 import { AppError } from "../errors.ts";
 import { fileScannerOf } from "../files/scanner.ts";
 import { fileResponseHeaders, readBodyLimited } from "../files/uploads.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { csvEnum, listQuery, pageOf } from "../http/list.ts";
 import { defineModule, defineRoute, reply } from "../http/route.ts";
 import { claimsActorFrom } from "./access.ts";
@@ -51,8 +52,8 @@ import {
   updateClaimType,
 } from "./types.ts";
 
-const id = z.object({ id: z.uuid() });
-const fileIdParam = z.object({ fileId: z.uuid() });
+const id = z.object({ id: uuidId() });
+const fileIdParam = z.object({ fileId: uuidId() });
 
 const toTypeDto = (r: ClaimTypeRow & { inUse: boolean }) => ({
   id: r.id,
@@ -99,8 +100,8 @@ const claimList = listQuery({
       .enum(["true", "false"])
       .optional()
       .transform((v) => v === "true"),
-    employeeId: z.uuid().optional(),
-    claimTypeId: z.uuid().optional(),
+    employeeId: uuidId().optional(),
+    claimTypeId: uuidId().optional(),
     payout: z.enum(["payroll", "outside"]).optional(),
     expenseFrom: z.iso.date().optional(),
     expenseTo: z.iso.date().optional(),
@@ -257,9 +258,9 @@ export const claimsModule = defineModule({
       access: { permission: "claims:create" },
       request: {
         query: z.object({
-          employeeId: z.uuid().optional(),
+          employeeId: uuidId().optional(),
           date: z.iso.date().optional(),
-          excludeClaimId: z.uuid().optional(),
+          excludeClaimId: uuidId().optional(),
         }),
       },
       responses: { 200: z.object({ items: z.array(eligibleTypeSchema) }) },
@@ -285,7 +286,7 @@ export const claimsModule = defineModule({
         "Send the file as the raw request body (any Content-Type; the type is detected from the file's signature, never from the name or header). `fileName` is for display only. Owners and hr_admins may upload for another employee with `employeeId`.",
       access: { permission: "claims:create" },
       request: {
-        query: z.object({ fileName: z.string().max(255).optional(), employeeId: z.uuid().optional() }),
+        query: z.object({ fileName: z.string().max(255).optional(), employeeId: uuidId().optional() }),
       },
       responses: { 201: fileSchema },
       errors: ["file_too_large", "unsupported_file_type", "not_found"],
@@ -357,8 +358,8 @@ export const claimsModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              claimId: z.uuid(),
-              employeeId: z.uuid(),
+              claimId: uuidId(),
+              employeeId: uuidId(),
               typeName: z.string(),
               amountCents: z.int(),
               claimNumber: z.string().nullable(),

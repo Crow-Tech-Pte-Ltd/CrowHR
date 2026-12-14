@@ -15,6 +15,7 @@ import { users } from "../db/schema/users.ts";
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { csvEnum, listQuery, pageOf, toLimitOffset } from "../http/list.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { retireInactiveApprovers, retireRevokedRoleTasks } from "../workflows/engine.ts";
@@ -28,20 +29,20 @@ export const RESET_TTL_MS = 60 * 60_000;
 const assignedRole = z.enum(["owner", "hr_admin", "payroll_admin"]);
 
 const member = z.object({
-  id: z.uuid(),
-  userId: z.uuid(),
+  id: uuidId(),
+  userId: uuidId(),
   email: z.string(),
   displayName: z.string(),
   /** The linked employee's preferred name, if any (what they go by). */
   preferredName: z.string().nullable(),
   status: z.enum(["invited", "active", "suspended", "former"]),
   roles: z.array(assignedRole),
-  employeeId: z.uuid().nullable(),
+  employeeId: uuidId().nullable(),
   mfaEnrolled: z.boolean(),
   lockedUntil: z.iso.datetime().nullable(),
   lastActiveAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
-  invitation: z.object({ id: z.uuid(), expiresAt: z.iso.datetime(), expired: z.boolean() }).nullable(),
+  invitation: z.object({ id: uuidId(), expiresAt: z.iso.datetime(), expired: z.boolean() }).nullable(),
 });
 
 type MemberOut = z.input<typeof member>;
@@ -238,7 +239,7 @@ export async function markMembershipFormer(
   return ids;
 }
 
-const idParams = z.object({ id: z.uuid() });
+const idParams = z.object({ id: uuidId() });
 
 export const membersModule = defineModule({
   name: "members",
@@ -318,7 +319,7 @@ export const membersModule = defineModule({
           email: emailInput(),
           displayName: z.string().trim().min(1, "Enter the person's name.").max(120),
           roles: z.array(assignedRole).max(3).default([]),
-          employeeId: z.uuid().optional(),
+          employeeId: uuidId().optional(),
         }),
       },
       responses: { 201: invitationResult },
@@ -573,7 +574,7 @@ export const membersModule = defineModule({
       summary: "Revoke one of a member's sessions or devices",
       access: { permission: "security_settings:update" },
       refusedInDemoCompany: true,
-      request: { params: z.object({ id: z.uuid(), sessionId: z.string().min(1).max(100) }) },
+      request: { params: z.object({ id: uuidId(), sessionId: z.string().min(1).max(100) }) },
       responses: { 204: null },
       errors: ["not_found"],
       handler: async ({ c, auth, params }) => {

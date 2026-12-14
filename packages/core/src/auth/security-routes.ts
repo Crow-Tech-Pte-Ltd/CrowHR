@@ -6,6 +6,7 @@ import { SECRET_PURPOSES } from "../crypto/secret-box.ts";
 import { orgSecuritySettings, type SsoProvider, ssoProviders } from "../db/schema/auth.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { isConfigured, publicProviderKind } from "./methods.ts";
 import { callbackUrl, discover, jwksUrl } from "./oidc/client.ts";
@@ -23,7 +24,7 @@ const domain = z
   .regex(/^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/, "Enter a domain like kampongkopi.sg, without @ or https://.");
 
 const providerOut = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   kind: providerKind,
   managed: z.literal(true).optional(),
   displayName: z.string(),
@@ -425,7 +426,7 @@ export const securityModule = defineModule({
       path: "/providers/:id",
       summary: "Get a single sign-on provider (secrets are never returned)",
       access: { permission: "security_settings:read" },
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 200: providerOut },
       errors: ["not_found"],
       handler: async ({ c, deps, auth, params }) => present(deps, await getProvider(c, auth.orgId, params.id)),
@@ -438,7 +439,7 @@ export const securityModule = defineModule({
       access: { permission: "security_settings:update" },
       refusedInDemoCompany: true,
       recentAuth: true,
-      request: { params: z.object({ id: z.uuid() }), body: providerInput.omit({ kind: true }).partial() },
+      request: { params: z.object({ id: uuidId() }), body: providerInput.omit({ kind: true }).partial() },
       responses: { 200: providerOut },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, auth, params, body }) => {
@@ -535,7 +536,7 @@ export const securityModule = defineModule({
       access: { permission: "security_settings:update" },
       refusedInDemoCompany: true,
       recentAuth: true,
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, auth, params }) => {

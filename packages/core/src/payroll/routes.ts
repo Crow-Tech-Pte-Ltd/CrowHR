@@ -11,6 +11,7 @@ import {
 } from "../db/schema/payroll.ts";
 import { AppError } from "../errors.ts";
 import { contentDisposition } from "../files/disposition.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import {
   createRunSchema,
@@ -140,9 +141,9 @@ export function toItemDto(i: PayrollRunItem) {
   };
 }
 
-const runParams = z.object({ runId: z.uuid() });
+const runParams = z.object({ runId: uuidId() });
 const yearParams = z.object({ year: z.coerce.number().int().min(2000).max(2100) });
-const itemParams = z.object({ runId: z.uuid(), itemId: z.uuid() });
+const itemParams = z.object({ runId: uuidId(), itemId: uuidId() });
 const exampleItem = {
   employeeId: "0190f3c2-0000-7000-8000-000000000001",
   kind: "bonus",
@@ -217,7 +218,7 @@ export const payrollModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              allowanceTypeId: z.uuid(),
+              allowanceTypeId: uuidId(),
               code: z.string(),
               name: z.string(),
               cpfLiable: z.boolean(),
@@ -235,7 +236,7 @@ export const payrollModule = defineModule({
       summary: "Set whether an allowance type is CPF-liable and pro-rated",
       access: { permission: "payroll:update" },
       request: {
-        params: z.object({ allowanceTypeId: z.uuid() }),
+        params: z.object({ allowanceTypeId: uuidId() }),
         body: z.object({
           cpfLiable: z.boolean(),
           prorate: z.boolean(),
@@ -245,7 +246,7 @@ export const payrollModule = defineModule({
       example: { body: { cpfLiable: true, prorate: true } },
       responses: {
         200: z.object({
-          allowanceTypeId: z.uuid(),
+          allowanceTypeId: uuidId(),
           code: z.string(),
           name: z.string(),
           cpfLiable: z.boolean(),
@@ -338,7 +339,7 @@ export const payrollModule = defineModule({
       path: "/runs/:runId/employees/:employeeId",
       summary: "One employee in a run: inputs, every line, the full CPF/SDL/SHG working and the issues",
       access: { permission: "payroll:read" },
-      request: { params: z.object({ runId: z.uuid(), employeeId: z.uuid() }) },
+      request: { params: z.object({ runId: uuidId(), employeeId: uuidId() }) },
       responses: { 200: employeeDetailSchema },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -363,7 +364,7 @@ export const payrollModule = defineModule({
       access: { permission: "payroll:update" },
       request: { params: runParams, body: itemInputSchema },
       example: { body: exampleItem },
-      responses: { 201: z.object({ id: z.uuid() }) },
+      responses: { 201: z.object({ id: uuidId() }) },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, auth, params, body }) => ({
         id: await addItem(deps, payrollActor(c, auth), params.runId, body),
@@ -468,7 +469,7 @@ export const payrollModule = defineModule({
       path: "/runs/:runId/payslips/:payslipId",
       summary: "A payslip of a run, as the employee will see it",
       access: { permission: "payroll:read" },
-      request: { params: z.object({ runId: z.uuid(), payslipId: z.uuid() }) },
+      request: { params: z.object({ runId: uuidId(), payslipId: uuidId() }) },
       responses: { 200: payslipViewSchema },
       errors: ["not_found"],
       handler: async ({ c, deps, auth, params }) => {
@@ -553,7 +554,7 @@ export const payrollModule = defineModule({
       path: "/runs/:runId/payslips/:payslipId/pdf",
       summary: "Download a payslip of a run as PDF (preview before release)",
       access: { permission: "payroll:read" },
-      request: { params: z.object({ runId: z.uuid(), payslipId: z.uuid() }) },
+      request: { params: z.object({ runId: uuidId(), payslipId: uuidId() }) },
       responses: { 200: { description: "Payslip PDF", contentType: "application/pdf" } },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -627,7 +628,7 @@ export const payslipsModule = defineModule({
       path: "/:payslipId",
       summary: "One of my released payslips",
       access: { permission: "payslips:read" },
-      request: { params: z.object({ payslipId: z.uuid() }) },
+      request: { params: z.object({ payslipId: uuidId() }) },
       responses: { 200: payslipViewSchema },
       errors: ["not_found"],
       handler: async ({ c, deps, auth, grant, params }) => {
@@ -640,7 +641,7 @@ export const payslipsModule = defineModule({
       path: "/:payslipId/pdf",
       summary: "Download one of my released payslips as PDF",
       access: { permission: "payslips:read" },
-      request: { params: z.object({ payslipId: z.uuid() }) },
+      request: { params: z.object({ payslipId: uuidId() }) },
       responses: { 200: { description: "Payslip PDF", contentType: "application/pdf" } },
       errors: ["not_found"],
       handler: async ({ deps, auth, grant, params }) => {

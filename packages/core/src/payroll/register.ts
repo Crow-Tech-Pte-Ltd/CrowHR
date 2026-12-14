@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import { z } from "zod";
 import { orgScope } from "../access/org-scope.ts";
 import { payrollPayslips, payrollRuns } from "../db/schema/payroll.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { inBatches, type ReportColumn, type ReportContext, type ReportDefinition } from "../reporting/types.ts";
 
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use a month in YYYY-MM format.");
@@ -12,7 +13,7 @@ const params = ({ today }: { today: string }) =>
       from: month.default(`${today.slice(0, 4)}-01`),
       to: month.default(today.slice(0, 7)),
       state: z.enum(["finalised", "all"]).default("finalised"),
-      runId: z.uuid().optional(),
+      runId: uuidId().optional(),
     })
     .refine((p) => p.from <= p.to, { message: "Pick a start month on or before the end month.", path: ["from"] });
 

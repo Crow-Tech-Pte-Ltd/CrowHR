@@ -5,6 +5,8 @@ import { type AttendanceSettingsRow, attendanceSettings } from "../db/schema/att
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { canonicalUuid, uuidId, uuidRecord } from "../http/canonical-ids.ts";
+import type { Logger } from "../logger.ts";
 import { parseCidr } from "./network.ts";
 
 /** Settings → Attendance (one row per organisation; defaults on read). */
@@ -38,11 +40,51 @@ export function defaultSettings(): AttendanceSettings {
   };
 }
 
-export async function loadAttendanceSettings(db: Db, orgId: string): Promise<AttendanceSettings> {
+/** One schedule whose start time was stored under more than one spelling of its ID. */
+export interface StartTimeCollision {
+  scheduleId: string;
+  kept: string;
+  dropped: string[];
+}
+
+/**
+ * Start times keyed by canonical (lowercase) schedule ID. Settings saved before request IDs were
+ * canonicalised can hold an ID in capitals, even under two spellings; every lookup uses the
+ * database's lowercase IDs, so the map is read in canonical form. When one schedule has several
+ * spellings the lowercase key wins, otherwise the first original key in sorted order, so the
+ * answer never depends on storage order. Saving writes the canonical map back.
+ */
+export function canonicalStartTimes(
+  stored: Record<string, string>,
+  onCollision?: (collision: StartTimeCollision) => void,
+): Record<string, string> {
+  const spellings = new Map<string, string[]>();
+  for (const key of Object.keys(stored).sort()) {
+    const id = canonicalUuid(key);
+    spellings.set(id, [...(spellings.get(id) ?? []), key]);
+  }
+  const out: Record<string, string> = {};
+  for (const [id, keys] of spellings) {
+    const kept = keys.includes(id) ? id : (keys[0] as string);
+    out[id] = stored[kept] as string;
+    if (keys.length > 1) onCollision?.({ scheduleId: id, kept, dropped: keys.filter((k) => k !== kept) });
+  }
+  return out;
+}
+
+export async function loadAttendanceSettings(db: Db, orgId: string, log?: Logger): Promise<AttendanceSettings> {
   const [row] = await db.select().from(attendanceSettings).where(eq(attendanceSettings.orgId, orgId));
   if (!row) return defaultSettings();
   const { orgId: _o, updatedAt: _u, ...rest } = row;
-  return rest;
+  return {
+    ...rest,
+    scheduleStartTimes: canonicalStartTimes(rest.scheduleStartTimes, (c) =>
+      log?.warn("Attendance settings: a schedule has start times under more than one spelling of its ID; using one", {
+        orgId,
+        ...c,
+      }),
+    ),
+  };
 }
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use the 24-hour format HH:MM, like 09:00.");
@@ -96,7 +138,7 @@ export const settingsInput = z.object({
   ipEnforcement: z.enum(["flag", "block"]),
   pdpaNotice: z.string().trim().max(2_000).nullable(),
   defaultStartTime: time,
-  scheduleStartTimes: z.record(z.uuid(), time),
+  scheduleStartTimes: uuidRecord(time),
   breakMinutes: z.int().min(0).max(240),
   lateGraceMinutes: z.int().min(0).max(120),
   earlyOutGraceMinutes: z.int().min(0).max(120),
@@ -109,6 +151,8 @@ export const settingsInput = z.object({
 });
 
 export const settingsView = settingsInput.extend({
+  // Read from storage as one lowercase map (`canonicalStartTimes`), so no duplicate check is needed here.
+  scheduleStartTimes: z.record(uuidId(), time),
   offices: z.array(
     z.object({
       id: z.string(),
@@ -156,7 +200,7 @@ export async function saveAttendanceSettings(
   }
   const { timesheets, ...flat } = input;
   return deps.db.transaction(async (tx) => {
-    const before = await loadAttendanceSettings(tx, orgId);
+    const before = await loadAttendanceSettings(tx, orgId, deps.logger);
     // Clients that predate timesheet approval leave it out: keep what is stored.
     const ts = timesheets ?? timesheetSettingsOf(before);
     const next: AttendanceSettings = {

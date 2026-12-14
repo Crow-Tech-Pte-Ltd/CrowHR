@@ -7,6 +7,7 @@ import { actorFrom } from "../employees/access.ts";
 import { createTemplate, listTemplates, templateInput } from "../employees/checklists.ts";
 import { allowanceTypeInput, createAllowanceType, listAllowanceTypes } from "../employees/profile.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { appearanceInput, appearanceLogo, appearanceView, companyAppearance, saveAppearance } from "./appearance.ts";
 import {
@@ -81,8 +82,8 @@ const scheduleSchema = z.object({
 });
 
 const kindParam = z.object({ kind: z.enum(STRUCTURE_KINDS) });
-const kindIdParam = z.object({ kind: z.enum(STRUCTURE_KINDS), id: z.uuid() });
-const idParam = z.object({ id: z.uuid() });
+const kindIdParam = z.object({ kind: z.enum(STRUCTURE_KINDS), id: uuidId() });
+const idParam = z.object({ id: uuidId() });
 const anyBody = z.record(z.string(), z.unknown());
 
 const templateSchema = z.object({

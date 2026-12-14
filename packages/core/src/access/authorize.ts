@@ -2,6 +2,7 @@ import { inArray, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { type AppContext, requireAuth } from "../context.ts";
 import { AppError } from "../errors.ts";
+import { canonicalUuid } from "../http/canonical-ids.ts";
 import { cellFor, FORMER_MEMBER_PERMISSIONS, type Permission, ROLES, type Role, type Scope } from "./matrix.ts";
 import { effectiveRoles, teamOf } from "./scope.ts";
 
@@ -70,11 +71,13 @@ export async function authorize(c: AppContext, permission: Permission): Promise<
   const all = scopes.has("all");
   const employeeIds = async (): Promise<ReadonlySet<string>> => {
     const ids = new Set<string>();
-    if (scopes.has("team")) for (const id of await teamOf(c)) ids.add(id);
-    if (scopes.has("own") && auth.employeeId) ids.add(auth.employeeId);
+    if (scopes.has("team")) for (const id of await teamOf(c)) ids.add(canonicalUuid(id));
+    if (scopes.has("own") && auth.employeeId) ids.add(canonicalUuid(auth.employeeId));
     return ids;
   };
-  const canAccessEmployee = async (employeeId: string) => all || (await employeeIds()).has(employeeId);
+  // Postgres compares uuids case-insensitively, a Set of strings does not: look up the canonical
+  // spelling (the API already canonicalises request IDs; this keeps the check safe on its own).
+  const canAccessEmployee = async (employeeId: string) => all || (await employeeIds()).has(canonicalUuid(employeeId));
   return {
     permission,
     scopes,

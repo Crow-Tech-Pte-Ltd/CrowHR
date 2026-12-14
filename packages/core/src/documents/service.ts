@@ -27,6 +27,7 @@ import { displayName } from "../employees/records.ts";
 import { AppError } from "../errors.ts";
 import { DOCUMENT_TYPES } from "../files/sniff.ts";
 import { storeFile, storeFileInTx } from "../files/uploads.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { notify } from "../notifications/notify.ts";
 import { renderLetterPdf } from "../pdf/letter.ts";
 import { canReadCategory, canUploadTo, type DocActor, isHr } from "./access.ts";
@@ -381,8 +382,8 @@ async function toViews(deps: AppDeps, a: DocActor, loaded: Loaded[]): Promise<Do
 }
 
 export const listQuery = z.object({
-  employeeId: z.uuid().optional(),
-  categoryId: z.uuid().optional(),
+  employeeId: uuidId().optional(),
+  categoryId: uuidId().optional(),
   mine: z.enum(["true", "false"]).optional(),
   expiry: z.enum(["expiring", "expired", "attention"]).optional(),
   deleted: z.enum(["true"]).optional(),
@@ -496,8 +497,8 @@ export async function openDocumentFile(deps: AppDeps, a: DocActor, id: string, v
 // ----- Writing ------------------------------------------------------------------------------
 
 export const uploadQuery = z.object({
-  employeeId: z.uuid(),
-  categoryId: z.uuid(),
+  employeeId: uuidId(),
+  categoryId: uuidId(),
   title: z.string().trim().min(1, "Give the document a title.").max(120, "Use at most 120 characters for the title."),
   expiresOn: isoDate.optional(),
   notes: z.string().trim().max(1000).optional(),
@@ -700,7 +701,7 @@ export async function replaceDocument(
 export const documentPatch = z.object({
   title: z.string().trim().min(1, "Give the document a title.").max(120).optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
-  categoryId: z.uuid().optional(),
+  categoryId: uuidId().optional(),
 });
 
 export async function updateDocument(deps: AppDeps, a: DocActor, id: string, patch: z.output<typeof documentPatch>) {
@@ -800,7 +801,7 @@ export const templateInput = z.object({
   kind: z.enum(LETTER_KINDS),
   name: z.string().trim().min(1, "Give the template a name.").max(80),
   bodyMd: z.string().max(50_000, "Keep the template under 50,000 characters."),
-  targetCategoryId: z.uuid().optional(),
+  targetCategoryId: uuidId().optional(),
   active: z.boolean().default(true),
 });
 
@@ -808,7 +809,7 @@ export const templatePatch = z.object({
   kind: z.enum(LETTER_KINDS).optional(),
   name: z.string().trim().min(1, "Give the template a name.").max(80).optional(),
   bodyMd: z.string().max(50_000, "Keep the template under 50,000 characters.").optional(),
-  targetCategoryId: z.uuid().optional(),
+  targetCategoryId: uuidId().optional(),
   active: z.boolean().optional(),
 });
 
@@ -943,8 +944,8 @@ export async function updateTemplate(
 // ----- Generation ---------------------------------------------------------------------------
 
 export const generateInput = z.object({
-  templateId: z.uuid(),
-  employeeId: z.uuid(),
+  templateId: uuidId(),
+  employeeId: uuidId(),
   asAt: isoDate.optional(),
   title: z.string().trim().min(1).max(120).optional(),
   signatoryName: z.string().trim().min(1).max(120).optional(),

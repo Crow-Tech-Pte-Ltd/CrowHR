@@ -7,6 +7,7 @@ import { deviceSessions, nativeAuthRequests } from "../../db/schema/auth.ts";
 import { isLiveDemoCompany } from "../../demo-companies/config.ts";
 import { demoCompanyEnded, demoCompanyOf, findSignInOrg } from "../../demo-companies/service.ts";
 import { AppError } from "../../errors.ts";
+import { uuidId } from "../../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../../http/route.ts";
 import { audit } from "../credentials.ts";
 import { mfaPolicyStatus } from "../mfa-policy.ts";
@@ -34,7 +35,7 @@ const tokenResponse = z.object({
   tokenType: z.literal("Bearer"),
   expiresIn: z.number().int(),
   refreshToken: z.string(),
-  deviceSessionId: z.uuid(),
+  deviceSessionId: uuidId(),
 });
 
 async function issueTokens(

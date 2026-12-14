@@ -2,6 +2,7 @@ import { z } from "zod";
 import { sensitive } from "../access/sensitivity.ts";
 import { CAP_PERIODS, CLAIM_CATEGORIES, CLAIM_STATUSES, PAYOUT_METHODS, RECEIPT_RULES } from "../db/schema/claims.ts";
 import { FILE_SCAN_STATUSES } from "../db/schema/files.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 
 const cents = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const isoDate = z.iso.date({ error: "Use a date in the form YYYY-MM-DD." });
@@ -29,7 +30,7 @@ export const claimTypeInputSchema = z.object({
 });
 
 export const claimTypeSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   code: z.string(),
   name: z.string(),
   category: z.enum(CLAIM_CATEGORIES),
@@ -48,7 +49,7 @@ export const claimTypeSchema = z.object({
 });
 
 const capUsageSchema = z.object({
-  typeId: z.uuid(),
+  typeId: uuidId(),
   typeCode: z.string(),
   typeName: z.string(),
   period: z.enum(["per_claim", "monthly", "yearly"]),
@@ -60,7 +61,7 @@ const capUsageSchema = z.object({
 });
 
 export const eligibleTypeSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   code: z.string(),
   name: z.string(),
   category: z.enum(CLAIM_CATEGORIES),
@@ -72,7 +73,7 @@ export const eligibleTypeSchema = z.object({
 });
 
 export const fileSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   name: z.string(),
   mime: z.string(),
   sizeBytes: z.int(),
@@ -84,7 +85,7 @@ export const fileSchema = z.object({
 });
 
 const lineInputSchema = z.object({
-  claimTypeId: z.uuid({ error: "Pick a claim type." }),
+  claimTypeId: uuidId({ error: "Pick a claim type." }),
   expenseDate: isoDate,
   merchant: z.string().max(100, "Keep the merchant to 100 characters."),
   description: z.string().max(200, "Keep the description to 200 characters."),
@@ -99,11 +100,11 @@ const lineInputSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER),
   rate: z.string().trim().max(20).nullable().optional(),
   gstCents: cents.nullable().optional(),
-  receiptIds: z.array(z.uuid()).max(5, "Attach at most 5 receipts per line.").default([]),
+  receiptIds: z.array(uuidId()).max(5, "Attach at most 5 receipts per line.").default([]),
 });
 
 export const claimInputSchema = z.object({
-  employeeId: z.uuid().nullable().optional(),
+  employeeId: uuidId().nullable().optional(),
   title: z.string().trim().max(100).nullable().optional(),
   lines: z.array(lineInputSchema).min(1, "Add at least one line.").max(30, "A claim has at most 30 lines."),
 });
@@ -130,9 +131,9 @@ const fxWarningSchema = z
   });
 
 const claimLineSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   position: z.int(),
-  claimTypeId: z.uuid(),
+  claimTypeId: uuidId(),
   typeCode: z.string(),
   typeName: z.string(),
   category: z.enum(CLAIM_CATEGORIES),
@@ -148,19 +149,19 @@ const claimLineSchema = z.object({
   sgdCents: cents,
   gstCents: cents.nullable(),
   receiptRequired: z.boolean(),
-  duplicates: z.array(z.object({ fileId: z.uuid(), claimId: z.uuid(), claimNumber: z.string().nullable() })),
+  duplicates: z.array(z.object({ fileId: uuidId(), claimId: uuidId(), claimNumber: z.string().nullable() })),
   redactedFields: z.array(z.string()).optional(),
 });
 
 const employeeRef = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   name: z.string(),
   employeeNumber: z.string(),
   departmentName: z.string().nullable(),
 });
 
 export const claimSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   claimNumber: z.string().nullable(),
   status: z.enum(CLAIM_STATUSES),
   title: z.string().nullable(),
@@ -168,7 +169,7 @@ export const claimSchema = z.object({
   totalCents: cents,
   gstCents: cents,
   payoutMethod: z.enum(PAYOUT_METHODS).nullable(),
-  approvalRequestId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
   submittedAt: z.string().nullable(),
   decidedAt: z.string().nullable(),
   approvedOn: z.string().nullable(),
@@ -177,7 +178,7 @@ export const claimSchema = z.object({
   paidVia: z.enum(PAYOUT_METHODS).nullable(),
   paidOn: z.string().nullable(),
   paidReference: z.string().nullable(),
-  copiedFromClaimId: z.uuid().nullable(),
+  copiedFromClaimId: uuidId().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   lines: z.array(claimLineSchema),
@@ -192,7 +193,7 @@ export const claimSchema = z.object({
 });
 
 export const claimRowSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   claimNumber: z.string().nullable(),
   status: z.enum(CLAIM_STATUSES),
   title: z.string().nullable(),
@@ -215,7 +216,7 @@ export const claimRowSchema = z.object({
 });
 
 export const markPaidSchema = z.object({
-  claimIds: z.array(z.uuid()).min(1, "Select at least one claim.").max(200, "Mark at most 200 claims at once."),
+  claimIds: z.array(uuidId()).min(1, "Select at least one claim.").max(200, "Mark at most 200 claims at once."),
   paidOn: isoDate,
   reference: z.string().trim().min(1, "Enter the payment reference.").max(100, "Keep the reference to 100 characters."),
 });

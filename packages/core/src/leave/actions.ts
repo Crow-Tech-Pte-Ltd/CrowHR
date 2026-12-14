@@ -15,6 +15,7 @@ import {
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import { memberForEmployee } from "./apply.ts";
 import { childrenOf, computeBalance } from "./balances.ts";
@@ -273,15 +274,15 @@ export async function cancelLeave(
 }
 
 export const adjustmentInput = z.object({
-  employeeId: z.uuid(),
-  leaveTypeId: z.uuid(),
+  employeeId: uuidId(),
+  leaveTypeId: uuidId(),
   year: z.int().min(2000).max(2100),
   /** Days (or hours for hour-based balances), non-zero; half days or tenths of an hour. */
   amount: z
     .number()
     .refine((n) => n !== 0 && Math.abs(n) <= 365, "Enter a non-zero amount up to 365.")
     .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-9, "Use steps of 0.5 days or 0.1 hours."),
-  childId: z.uuid().nullish(),
+  childId: uuidId().nullish(),
   reason: z.string().trim().min(3, 'Say why, e.g. "Long service award".').max(300),
 });
 

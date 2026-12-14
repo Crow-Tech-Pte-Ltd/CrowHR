@@ -7,6 +7,7 @@ import type { Db } from "../db/types.ts";
 import { isLiveDemoCompany } from "../demo-companies/config.ts";
 import { findSignInOrg } from "../demo-companies/service.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineRoute, reply } from "../http/route.ts";
 import { audit, onlyOrganisation } from "./credentials.ts";
 import { completeNativeSignIn } from "./native/complete.ts";
@@ -25,7 +26,7 @@ import { startBrowserSession } from "./sessions.ts";
  * expired or unclaimed copy), so these routes cannot be used as a backdoor even if called directly.
  */
 const persona = z.object({
-  membershipId: z.uuid(),
+  membershipId: uuidId(),
   displayName: z.string(),
   email: z.string(),
   roles: z.array(z.string()),
@@ -97,11 +98,11 @@ export const demoRoutes = [
     access: "public",
     request: {
       body: z.object({
-        membershipId: z.uuid(),
+        membershipId: uuidId(),
         /** Demo company: its short name. */
         org: z.string().trim().max(100).optional(),
         /** Demo company: native-app sign-in in progress (api-platform). */
-        native: z.uuid().optional(),
+        native: uuidId().optional(),
       }),
     },
     responses: {

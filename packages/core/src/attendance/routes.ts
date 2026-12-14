@@ -5,6 +5,7 @@ import { auditContext, clientIp } from "../audit/audit.ts";
 import type { AppContext, AuthContext } from "../context.ts";
 import { isIsoDate } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute, reply } from "../http/route.ts";
 import { todaySg } from "../leave/views.ts";
 import { addCorrection, correctionInput, voidInput, voidPunch } from "./corrections.ts";
@@ -58,7 +59,7 @@ import {
 /** HTTP surface of attendance and overtime (`/api/v1/attendance`). */
 
 const isoDate = z.string().refine(isIsoDate, { message: "Use the date format YYYY-MM-DD, like 2026-11-12." });
-const id = z.object({ id: z.uuid() });
+const id = z.object({ id: uuidId() });
 
 function actorOf(c: AppContext, auth: AuthContext) {
   return { orgId: auth.orgId, membershipId: auth.membershipId, employeeId: auth.employeeId, audit: auditContext(c) };
@@ -96,7 +97,7 @@ const dayRecord = z.object({
   punches: z.array(punchView),
   otClaim: z
     .object({
-      id: z.uuid(),
+      id: uuidId(),
       status: z.enum(["pending", "approved", "rejected", "withdrawn"]),
       claimedMinutes: z.number(),
       approvedMinutes: z.number().nullable(),
@@ -111,13 +112,13 @@ const dayRecord = z.object({
 const totals = totalsView;
 
 const sheetView = z.object({
-  employee: z.object({ id: z.uuid(), name: z.string() }),
+  employee: z.object({ id: uuidId(), name: z.string() }),
   days: z.array(dayRecord),
   totals,
 });
 
 const statusView = z.object({
-  employeeId: z.uuid().nullable(),
+  employeeId: uuidId().nullable(),
   serverTime: z.string(),
   clockedIn: z.boolean(),
   lastPunch: punchView.nullable(),
@@ -135,19 +136,19 @@ const statusView = z.object({
 
 const claimResult = z.object({ claim: claimView, warnings: z.array(z.string()) });
 
-const sheetQuery = z.object({ employeeId: z.uuid().optional(), from: isoDate, to: isoDate });
+const sheetQuery = z.object({ employeeId: uuidId().optional(), from: isoDate, to: isoDate });
 
 const periodView = z.object({ start: z.string(), end: z.string(), label: z.string() });
 
 const overviewItem = z.object({
-  employee: z.object({ id: z.uuid(), name: z.string() }),
+  employee: z.object({ id: uuidId(), name: z.string() }),
   /** The period's totals as they are now. */
   totals,
   status: z.enum(["not_submitted", "submitted", "approved", "returned", "withdrawn", "reopened"]),
   /** The latest submission overlapping the period. */
   timesheet: timesheetView.nullable(),
   /** Your open approval task for it (decide with `POST /approvals/tasks/{id}/decision`). */
-  taskId: z.uuid().nullable(),
+  taskId: uuidId().nullable(),
   canSubmit: z.boolean(),
   canWithdraw: z.boolean(),
   canReopen: z.boolean(),
@@ -375,7 +376,7 @@ export const attendanceModule = defineModule({
       description:
         "The period containing `date` (default today) under the organisation's setting. Employees see themselves, managers their team, owners, HR and payroll admins everyone.",
       access: { permission: "attendance:read" },
-      request: { query: z.object({ date: isoDate.optional(), employeeId: z.uuid().optional() }) },
+      request: { query: z.object({ date: isoDate.optional(), employeeId: uuidId().optional() }) },
       responses: { 200: overviewView },
       handler: async ({ c, deps, auth, grant, query }) => {
         const settings = await loadAttendanceSettings(deps.db, auth.orgId);
@@ -513,7 +514,7 @@ export const attendanceModule = defineModule({
       summary: "Attendance settings (location, offices, IP ranges, start time, grace, OT rounding)",
       access: { permission: "policies:read" },
       responses: { 200: settingsView },
-      handler: async ({ deps, auth }) => toSettingsView(await loadAttendanceSettings(deps.db, auth.orgId)),
+      handler: async ({ deps, auth }) => toSettingsView(await loadAttendanceSettings(deps.db, auth.orgId, deps.logger)),
     }),
     defineRoute({
       method: "put",
@@ -563,8 +564,8 @@ export const attendanceModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              sourceId: z.uuid(),
-              employeeId: z.uuid(),
+              sourceId: uuidId(),
+              employeeId: uuidId(),
               minutes: z.number(),
               periodStart: z.string(),
               periodEnd: z.string(),

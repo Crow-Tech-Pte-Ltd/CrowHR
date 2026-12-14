@@ -13,6 +13,7 @@ import {
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { HHMM, spanMinutes } from "./time.ts";
 
 /** Shift templates (spec "Shift templates"): Settings → Shift templates, owners and hr_admins. */
@@ -32,13 +33,13 @@ export const templateInput = z.object({
   startTime: time,
   endTime: time,
   breakMinutes: z.int().min(0, "A break can't be negative.").max(240, "Use a break of at most 240 minutes."),
-  locationId: z.uuid().nullable(),
+  locationId: uuidId().nullable(),
   colour: z.enum(SHIFT_COLOURS),
 });
 export type TemplateInput = z.output<typeof templateInput>;
 
 export const templateView = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   name: z.string(),
   code: z.string(),
   startTime: z.string(),
@@ -47,7 +48,7 @@ export const templateView = z.object({
   /** Paid duration: end − start − break. */
   paidMinutes: z.number(),
   overnight: z.boolean(),
-  locationId: z.uuid().nullable(),
+  locationId: uuidId().nullable(),
   locationName: z.string().nullable(),
   colour: z.enum(SHIFT_COLOURS),
   archived: z.boolean(),

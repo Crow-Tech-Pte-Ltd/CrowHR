@@ -6,6 +6,7 @@ import { attendancePunches } from "../db/schema/attendance.ts";
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { approvedCovering, canonicalId, correctionLockedError, lockEmployeeAttendance } from "./locks.ts";
 import { loadPunch, workDateFor } from "./punch.ts";
 import { loadAttendanceSettings } from "./settings.ts";
@@ -33,7 +34,7 @@ const reopen = z.boolean().optional().meta({
 });
 
 export const correctionInput = z.object({
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   kind: z.enum(["in", "out"]),
   time: z.iso.datetime({
     offset: true,

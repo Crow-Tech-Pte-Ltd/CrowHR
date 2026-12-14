@@ -11,6 +11,7 @@ import { singaporeToday } from "../employees/dates.ts";
 import type { PeoplePorts } from "../employees/ports.ts";
 import { fieldError, isUniqueViolation, parseInput } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 
 export const STRUCTURE_KINDS = ["departments", "teams", "locations", "cost-centres"] as const;
 export type StructureKind = (typeof STRUCTURE_KINDS)[number];
@@ -25,7 +26,7 @@ const nullableText = z
 
 const inputs = {
   departments: z.object({ name, code: nullableText }),
-  teams: z.object({ name, departmentId: z.uuid().nullish() }),
+  teams: z.object({ name, departmentId: uuidId().nullish() }),
   locations: z.object({
     name,
     address: nullableText,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { uuidId } from "../../http/canonical-ids.ts";
 
 /**
  * What HR enters for IR8A Appendix 8A and 8B (add-ir8a-appendix-8a-8b). The same schema validates
@@ -125,6 +126,6 @@ export type AppendixEntryDetails = z.output<typeof appendixEntryInput>;
 export type AppendixEntryKind = AppendixEntryDetails["kind"];
 
 export const createAppendixEntryInput = z.object({
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   entry: appendixEntryInput,
 });

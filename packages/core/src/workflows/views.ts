@@ -7,6 +7,7 @@ import { approvalComments, approvalRequests, approvalSteps, approvalTasks } from
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { canReadRequest, refOf } from "./engine.ts";
 import { myOpenTasks } from "./inbox-approvals.ts";
 import { workflowRegistry } from "./registry.ts";
@@ -53,8 +54,8 @@ const requestStatus = z.enum(["pending", "approved", "rejected", "withdrawn"]);
 const labelValue = z.object({ label: z.string(), value: z.string() });
 
 export const taskListItem = z.object({
-  taskId: z.uuid(),
-  requestId: z.uuid(),
+  taskId: uuidId(),
+  requestId: uuidId(),
   subjectType: z.string(),
   subjectLabel: z.string(),
   title: z.string(),
@@ -69,7 +70,7 @@ export const taskListItem = z.object({
 });
 
 export const requestDetail = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   subjectType: z.string(),
   subjectLabel: z.string(),
   title: z.string(),
@@ -90,7 +91,7 @@ export const requestDetail = z.object({
       escalated: z.boolean(),
       tasks: z.array(
         z.object({
-          id: z.uuid(),
+          id: uuidId(),
           assignee: z.string(),
           onBehalfOf: z.string().nullable(),
           origin,
@@ -104,9 +105,9 @@ export const requestDetail = z.object({
       ),
     }),
   ),
-  comments: z.array(z.object({ id: z.uuid(), author: z.string(), body: z.string(), createdAt: z.iso.datetime() })),
+  comments: z.array(z.object({ id: uuidId(), author: z.string(), body: z.string(), createdAt: z.iso.datetime() })),
   viewer: z.object({
-    myTaskId: z.uuid().nullable(),
+    myTaskId: uuidId().nullable(),
     canWithdraw: z.boolean(),
     canComment: z.boolean(),
   }),
@@ -114,7 +115,7 @@ export const requestDetail = z.object({
 export type RequestDetail = z.input<typeof requestDetail>;
 
 export const myRequestItem = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   subjectType: z.string(),
   subjectLabel: z.string(),
   title: z.string(),

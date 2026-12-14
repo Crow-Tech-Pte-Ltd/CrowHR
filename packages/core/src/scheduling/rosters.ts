@@ -23,6 +23,7 @@ import type { AppDeps } from "../deps.ts";
 import { addDays, isIsoDate } from "../employees/dates.ts";
 import { displayName } from "../employees/records.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { type EmployeeTime, loadEmployeesTime, scheduleOn, tenureOn } from "../leave/calendar.ts";
 import { leaveCalendar } from "../leave/outputs.ts";
 import { holidaysBetween } from "../leave/views.ts";
@@ -48,8 +49,8 @@ export const isoDate = z.string().refine(isIsoDate, { message: "Use the date for
 export const rosterRefSchema = z
   .object({
     weekStart: isoDate.refine(isMonday, { message: "Rosters start on a Monday. Pick the Monday of the week." }),
-    locationId: z.uuid().nullable().default(null),
-    departmentId: z.uuid().nullable().default(null),
+    locationId: uuidId().nullable().default(null),
+    departmentId: uuidId().nullable().default(null),
   })
   .refine((r) => r.locationId || r.departmentId, {
     message: "Choose a location or a department for the roster.",
@@ -399,10 +400,10 @@ export async function buildRosterView(
 const time = z.string().regex(HHMM, "Use the 24-hour format HH:MM, like 09:00.");
 
 export const shiftInput = z.object({
-  employeeId: z.uuid().nullable(),
+  employeeId: uuidId().nullable(),
   date: isoDate,
   kind: z.enum(["shift", "rest"]).default("shift"),
-  templateId: z.uuid().nullable().default(null),
+  templateId: uuidId().nullable().default(null),
   startTime: time.optional(),
   endTime: time.optional(),
   breakMinutes: z.int().min(0).max(240).optional(),

@@ -8,6 +8,7 @@ import { mfaChallenges, sessions } from "../db/schema/auth.ts";
 import { users } from "../db/schema/users.ts";
 import { findSignInOrg } from "../demo-companies/service.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineRoute } from "../http/route.ts";
 import {
   audit,
@@ -69,7 +70,7 @@ const signInBody = z.object({
   email: emailInput(),
   password: z.string().min(1, "Enter your password.").max(1024),
   /** Native-app authorisation in progress (api-platform). */
-  nativeRequestId: z.uuid().optional(),
+  nativeRequestId: uuidId().optional(),
 });
 
 export const signInResult = z.object({

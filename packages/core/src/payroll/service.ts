@@ -23,6 +23,7 @@ import type { AppDeps } from "../deps.ts";
 import { singaporeToday } from "../employees/dates.ts";
 import { isUniqueViolation } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
+import { canonicalUuid, sameUuid } from "../http/canonical-ids.ts";
 import { notify } from "../notifications/notify.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import { isEarningsInput, selfEarningsEditors } from "../workflows/payroll-eligibility.ts";
@@ -297,7 +298,7 @@ export async function createRun(deps: AppDeps, actor: PayrollActor, input: Creat
       throw new AppError("validation_failed", "Choose why this off-cycle run is needed: final pay or bonus.", {
         issues: [{ path: "offCycleReason", message: "Choose final pay or bonus." }],
       });
-    const ids = [...new Set(input.employeeIds ?? [])].sort();
+    const ids = [...new Set((input.employeeIds ?? []).map(canonicalUuid))].sort();
     if (ids.length === 0)
       throw new AppError("validation_failed", "Choose at least one employee for an off-cycle run.", {
         issues: [{ path: "employeeIds", message: "Choose at least one employee." }],
@@ -321,7 +322,8 @@ export async function createRun(deps: AppDeps, actor: PayrollActor, input: Creat
             eq(payrollRuns.offCycleReason, "final_pay"),
           ),
         );
-      const earlier = finalPay.find((r) => (r.employeeIds ?? []).some((id) => ids.includes(id)));
+      // Runs saved before IDs were canonicalised may hold them in capitals: compare canonical forms.
+      const earlier = finalPay.find((r) => (r.employeeIds ?? []).some((id) => ids.includes(canonicalUuid(id))));
       if (earlier)
         conflict(
           `${ids.length === 1 ? "This employee" : "One of these employees"} already has a final pay run for ${monthLabel(input.month)}. Reopen it to add notice pay or other amounts, or add them to it while it is a draft.`,
@@ -567,7 +569,8 @@ function itemValues(input: ItemInput) {
 
 async function assertEmployeeInRun(db: Db, run: PayrollRun, employeeId: string) {
   const ids = await runEmployeeIds(db, run);
-  if (!ids.includes(employeeId)) throw new AppError("not_found", "That employee isn't in this payroll run.");
+  if (!ids.includes(canonicalUuid(employeeId)))
+    throw new AppError("not_found", "That employee isn't in this payroll run.");
 }
 
 /** A run item's unique keys, answered as the fix (one holiday amount and one OT override per run). */
@@ -612,7 +615,7 @@ export async function addItem(deps: AppDeps, actor: PayrollActor, runId: string,
         itemId: id,
         employeeId: input.employeeId,
         kind: input.kind,
-        selfEarnings: actor.employeeId === input.employeeId && isEarningsInput(input.kind),
+        selfEarnings: sameUuid(actor.employeeId, input.employeeId) && isEarningsInput(input.kind),
       },
       diff: { amountCents: { changed: true } },
     });
@@ -648,7 +651,7 @@ export async function updateItem(deps: AppDeps, actor: PayrollActor, runId: stri
         itemId,
         employeeId: input.employeeId,
         kind: input.kind,
-        selfEarnings: actor.employeeId === input.employeeId && isEarningsInput(input.kind),
+        selfEarnings: sameUuid(actor.employeeId, input.employeeId) && isEarningsInput(input.kind),
       },
       diff: { amountCents: { changed: true } },
     });

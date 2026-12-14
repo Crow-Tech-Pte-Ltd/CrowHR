@@ -3,6 +3,7 @@ import { assistantAvailable } from "../assistant/settings.ts";
 import { auditContext, clientIp } from "../audit/audit.ts";
 import { startBrowserSession } from "../auth/sessions.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { appearanceInput } from "../organisation/appearance.ts";
 import { checkSetupCode, completeSetup, isSetupRequired } from "./service.ts";
@@ -81,9 +82,9 @@ export const setupModule = defineModule({
       request: { body: setupBody },
       responses: {
         201: z.object({
-          organisationId: z.uuid(),
+          organisationId: uuidId(),
           organisationSlug: z.string(),
-          ownerUserId: z.uuid(),
+          ownerUserId: uuidId(),
         }),
       },
       errors: ["not_found", "invalid_setup_code", "rate_limited", "conflict"],

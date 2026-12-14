@@ -14,6 +14,7 @@ import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { addDays } from "../employees/dates.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { approvedCovering, lockEmployeeAttendance, punchLockedError } from "./locks.ts";
 import { distanceMetres, ipAllowed } from "./network.ts";
 import { OVERNIGHT_CUTOFF_HOUR } from "./periods.ts";
@@ -73,8 +74,8 @@ export const punchInput = z.object({
 export type PunchInput = z.output<typeof punchInput>;
 
 export const punchView = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid(),
+  id: uuidId(),
+  employeeId: uuidId(),
   kind: z.enum(["in", "out"]),
   source: z.enum(["web", "mobile_web", "ios", "android", "correction"]),
   deviceTime: z.string(),

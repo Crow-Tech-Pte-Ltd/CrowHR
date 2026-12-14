@@ -9,6 +9,7 @@ import { users } from "../db/schema/users.ts";
 import { NOT_IN_DEMO_COMPANY } from "../demo-companies/config.ts";
 import { demoCompanyOf } from "../demo-companies/service.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineRoute, reply } from "../http/route.ts";
 import {
   audit,
@@ -195,7 +196,7 @@ export const accountRoutes = [
         /** The existing account uses two-step verification: accepting also needs its code. */
         mfaRequired: z.boolean(),
         passwordAllowed: z.boolean(),
-        providers: z.array(z.object({ id: z.uuid(), kind: z.string(), displayName: z.string() })),
+        providers: z.array(z.object({ id: uuidId(), kind: z.string(), displayName: z.string() })),
       }),
     },
     handler: async ({ deps, body }) => {

@@ -3,17 +3,18 @@ import { z } from "zod";
 import type { AppContext } from "../context.ts";
 import { auditEvents } from "../db/schema/audit.ts";
 import { formatCsvCell } from "../export/csv.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { listQuery, pageOf, toLimitOffset } from "../http/list.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { auditCategorySql, auditContext, recordAudit } from "./audit.ts";
 import { resolveTargetLabels, targetKey } from "./labels.ts";
 
 const event = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   seq: z.number().int(),
   at: z.iso.datetime(),
   actorType: z.enum(["member", "system", "cli", "anonymous"]),
-  actorMembershipId: z.uuid().nullable(),
+  actorMembershipId: uuidId().nullable(),
   actorLabel: z.string().nullable(),
   action: z.string(),
   targetType: z.string(),
@@ -30,7 +31,7 @@ const event = z.object({
 });
 
 const filters = {
-  actor: z.uuid().optional().meta({ description: "Actor membership ID." }),
+  actor: uuidId().optional().meta({ description: "Actor membership ID." }),
   action: z
     .string()
     .trim()

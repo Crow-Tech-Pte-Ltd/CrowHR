@@ -16,6 +16,7 @@ import {
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { notify } from "../notifications/notify.ts";
 import { ACK_KINDS } from "./conflicts.ts";
 import { assertCanEdit, conflictsOf, eligibleEmployees, loadRoster } from "./rosters.ts";
@@ -26,7 +27,7 @@ import { dayLabel, rangeLabel } from "./time.ts";
 
 export const publishInput = z.object({
   acknowledge: z
-    .array(z.object({ shiftId: z.uuid(), kind: z.string().min(1).max(40) }))
+    .array(z.object({ shiftId: uuidId(), kind: z.string().min(1).max(40) }))
     .max(1_000)
     .default([]),
 });

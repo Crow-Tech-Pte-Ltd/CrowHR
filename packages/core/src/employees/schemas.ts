@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CONTROL_CHARS } from "../export/csv.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { WORK_PASS_TYPES } from "../organisation/statutory.ts";
 import { SG_BANKS } from "./banks.ts";
 import { isIsoDate } from "./dates.ts";
@@ -136,13 +137,13 @@ export const emergencyContactsInput = z
 
 export const jobFields = z.object({
   jobTitle: z.string().trim().min(1, "Enter a job title.").max(120),
-  departmentId: z.uuid({ message: "Choose a department." }),
-  teamId: z.uuid().nullish(),
-  locationId: z.uuid().nullish(),
-  costCentreId: z.uuid().nullish(),
-  managerEmployeeId: z.uuid().nullish(),
+  departmentId: uuidId({ message: "Choose a department." }),
+  teamId: uuidId().nullish(),
+  locationId: uuidId().nullish(),
+  costCentreId: uuidId().nullish(),
+  managerEmployeeId: uuidId().nullish(),
   employmentType: z.enum(EMPLOYMENT_TYPES),
-  workScheduleId: z.uuid().nullish(),
+  workScheduleId: uuidId().nullish(),
   probationEnd: optDate,
   eaCovered: z.boolean().optional(),
   isWorkman: z.boolean().optional(),
@@ -152,7 +153,7 @@ export const jobFields = z.object({
 export type JobFields = z.output<typeof jobFields>;
 
 export const allowanceInput = z.object({
-  allowanceTypeId: z.uuid(),
+  allowanceTypeId: uuidId(),
   amountCents: centsAmount,
 });
 

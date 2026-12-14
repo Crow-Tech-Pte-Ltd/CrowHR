@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { emailOutbox, notificationPrefs, notifications } from "../db/schema/notifications.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { listQuery, pageOf, toLimitOffset } from "../http/list.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { decodeNotificationCursor, encodeNotificationCursor } from "./cursor.ts";
@@ -9,7 +10,7 @@ import { CATEGORY_LABEL, NOTIFICATION_CATEGORIES, type NotificationCategory } fr
 import { outboxStatus } from "./outbox.ts";
 
 const notificationOut = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   kind: z.string(),
   category: z.string(),
   title: z.string(),
@@ -160,7 +161,7 @@ export const notificationsModule = defineModule({
       path: "/:id/read",
       summary: "Mark a notification read",
       access: "authenticated",
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -279,7 +280,7 @@ export const notificationsModule = defineModule({
           counts: z.object({ queued: z.int(), sent: z.int(), failed: z.int(), suppressed: z.int() }),
           failed: z.array(
             z.object({
-              id: z.uuid(),
+              id: uuidId(),
               to: z.string(),
               kind: z.string(),
               attempts: z.int(),

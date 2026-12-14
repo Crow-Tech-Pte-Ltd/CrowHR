@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defaultSignInOrg, demoCompanyEnded, findSignInOrg } from "../demo-companies/service.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { appearanceView, companyAppearance } from "../organisation/appearance.ts";
 import { accountRoutes } from "./account-routes.ts";
@@ -18,7 +19,7 @@ const methodsResponse = z.object({
   password: z.object({ enabled: z.boolean() }),
   providers: z.array(
     z.object({
-      id: z.uuid(),
+      id: uuidId(),
       kind: z.enum(["google", "entra", "singpass", "oidc"]),
       displayName: z.string(),
       allowedDomains: z.array(z.string()),

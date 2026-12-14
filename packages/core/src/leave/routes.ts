@@ -6,6 +6,7 @@ import type { AppContext, AuthContext } from "../context.ts";
 import { leaveChildren, leaveHolidays } from "../db/schema/leave.ts";
 import { AppError } from "../errors.ts";
 import { fileResponseHeaders } from "../files/uploads.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { adjustBalance, adjustmentInput, cancelLeave, loadRequest, withdrawLeave } from "./actions.ts";
 import {
@@ -71,11 +72,11 @@ function actorOf(c: AppContext, auth: AuthContext): LeaveActor {
   };
 }
 
-const id = z.object({ id: z.uuid() });
+const id = z.object({ id: uuidId() });
 const okRequest = { 200: requestView };
 
 const balanceView = z.object({
-  typeId: z.uuid(),
+  typeId: uuidId(),
   code: z.string(),
   name: z.string(),
   statutoryCode: z.string().nullable(),
@@ -85,7 +86,7 @@ const balanceView = z.object({
   eligible: z.boolean(),
   eligibleFrom: z.string().nullable(),
   year: z.number(),
-  childId: z.uuid().nullable(),
+  childId: uuidId().nullable(),
   entitlement: z.number(),
   carriedForward: z.number(),
   expired: z.number(),
@@ -98,7 +99,7 @@ const balanceView = z.object({
 });
 
 const quoteView = z.object({
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   type: typeView,
   unit: z.enum(["days", "hours"]),
   quantity: z.number(),
@@ -168,16 +169,16 @@ export async function balancesView(
 }
 
 const balancesQuery = z.object({
-  employeeId: z.uuid().optional(),
+  employeeId: uuidId().optional(),
   year: z.coerce.number().int().min(2000).max(2100).optional(),
 });
 const rangeQuery = z.object({ from: isoDate, to: isoDate });
 const periodQuery = z.object({ periodStart: isoDate, periodEnd: isoDate });
 
 const unpaidDayView = z.object({
-  sourceId: z.uuid(),
-  requestId: z.uuid(),
-  employeeId: z.uuid(),
+  sourceId: uuidId(),
+  requestId: uuidId(),
+  employeeId: uuidId(),
   date: z.string(),
   days: z.number(),
   leaveTypeCode: z.string(),
@@ -185,8 +186,8 @@ const unpaidDayView = z.object({
 });
 
 const govRowView = z.object({
-  requestId: z.uuid(),
-  employeeId: z.uuid(),
+  requestId: uuidId(),
+  employeeId: uuidId(),
   employeeName: z.string(),
   leaveType: z.string(),
   scheme: z.string(),
@@ -202,7 +203,7 @@ const govRowView = z.object({
 });
 
 const holidayView = z.object({
-  id: z.uuid().nullable(),
+  id: uuidId().nullable(),
   date: z.string(),
   name: z.string(),
   source: z.enum(["gazetted", "organisation"]),
@@ -219,7 +220,7 @@ export const leaveModule = defineModule({
       path: "/encashments",
       summary: "List your encashment requests, or an employee's as HR",
       access: { permission: "leave:read" },
-      request: { query: z.object({ employeeId: z.uuid().optional() }) },
+      request: { query: z.object({ employeeId: uuidId().optional() }) },
       responses: { 200: z.object({ items: z.array(encashmentView), candidates: z.array(encashmentCandidateView) }) },
       handler: async ({ c, deps, auth, grant, query }) => {
         const employeeId = await encashmentEmployee(deps.db, actorOf(c, auth), grant, query.employeeId);
@@ -407,7 +408,7 @@ export const leaveModule = defineModule({
       path: "/requests/:id/attachments/:attachmentId",
       summary: "Download an attachment (requester, approvers, owners and HR admins only: medical)",
       access: { permission: "leave:read" },
-      request: { params: z.object({ id: z.uuid(), attachmentId: z.uuid() }) },
+      request: { params: z.object({ id: uuidId(), attachmentId: uuidId() }) },
       responses: { 200: { description: "The file", contentType: "application/octet-stream" } },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -435,7 +436,7 @@ export const leaveModule = defineModule({
       path: "/children",
       summary: "An employee's children (for parental and childcare leave)",
       access: { permission: "leave:read" },
-      request: { query: z.object({ employeeId: z.uuid().optional() }) },
+      request: { query: z.object({ employeeId: uuidId().optional() }) },
       responses: { 200: z.object({ items: z.array(childView) }) },
       errors: ["not_found"],
       handler: async ({ c, deps, auth, query }) => {
@@ -589,7 +590,7 @@ export const leaveModule = defineModule({
       summary: "Adjust an employee's balance (positive or negative, with a reason; audited)",
       access: { permission: "leave:update" },
       request: { body: adjustmentInput },
-      responses: { 201: z.object({ id: z.uuid(), quantity: z.number(), unit: z.enum(["days", "hours"]) }) },
+      responses: { 201: z.object({ id: uuidId(), quantity: z.number(), unit: z.enum(["days", "hours"]) }) },
       errors: ["not_found", "self_change_requires_approval"],
       handler: async ({ c, deps, auth, grant, body }) => {
         const r = await adjustBalance(deps, actorOf(c, auth), grant, body);

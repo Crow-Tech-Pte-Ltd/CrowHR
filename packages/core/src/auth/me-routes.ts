@@ -11,6 +11,7 @@ import { employees } from "../db/schema/employees.ts";
 import { organisations } from "../db/schema/organisations.ts";
 import { users } from "../db/schema/users.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { appearanceView, companyAppearance } from "../organisation/appearance.ts";
 import { audit, regenerateRecoveryCodes, remainingRecoveryCodes, verifyPasswordOrDummy } from "./credentials.ts";
@@ -127,7 +128,7 @@ const permissionScopes = z.record(z.string(), z.array(z.enum(["all", "team", "ow
 
 const meResponse = z.object({
   user: z.object({
-    id: z.uuid(),
+    id: uuidId(),
     email: z.string(),
     displayName: z.string(),
     /** The linked employee's preferred name (what they go by); null when unset or not an employee. */
@@ -135,11 +136,11 @@ const meResponse = z.object({
     /** The linked employee's full legal name, else the member's display name. Greet with `preferredName ?? fullName`. */
     fullName: z.string(),
   }),
-  organisation: z.object({ id: z.uuid(), name: z.string(), slug: z.string().nullable() }),
+  organisation: z.object({ id: uuidId(), name: z.string(), slug: z.string().nullable() }),
   appearance: appearanceView,
-  membershipId: z.uuid(),
+  membershipId: uuidId(),
   membershipStatus: z.enum(["active", "former"]),
-  employeeId: z.uuid().nullable(),
+  employeeId: uuidId().nullable(),
   roles: z.array(z.enum(["owner", "hr_admin", "payroll_admin", "manager", "employee"])),
   /** Effective permissions for hiding UI. Cosmetic: the server checks every request. */
   permissions: permissionScopes,
@@ -506,8 +507,8 @@ export const meModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              id: z.uuid(),
-              providerId: z.uuid(),
+              id: uuidId(),
+              providerId: uuidId(),
               providerName: z.string(),
               kind: z.string(),
               linkedAt: z.iso.datetime(),
@@ -545,7 +546,7 @@ export const meModule = defineModule({
       description: "Refused when it is the only remaining way to sign in.",
       access: "authenticated",
       recentAuth: true,
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found", "conflict"],
       handler: async ({ c, deps, auth, params }) => {
@@ -598,7 +599,7 @@ export const meModule = defineModule({
         200: z.object({
           items: z.array(
             z.object({
-              id: z.uuid(),
+              id: uuidId(),
               name: z.string(),
               slug: z.string(),
               current: z.boolean(),

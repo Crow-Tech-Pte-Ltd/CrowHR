@@ -23,6 +23,7 @@ import { workSchedules } from "../db/schema/organisation.ts";
 import type { Db } from "../db/types.ts";
 import type { AppDeps } from "../deps.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { assertSelectable } from "../organisation/structure.ts";
 import { defaultWorkScheduleId } from "../organisation/work-schedules.ts";
 import { onReportingLineChanged } from "../workflows/engine.ts";
@@ -704,7 +705,7 @@ const salaryEvent = z.object({
   effectiveDate: isoDate,
   compensation: compensationInput.nullish(),
   allowances: z.array(allowanceInput).max(20).optional(),
-  endAllowanceTypeIds: z.array(z.uuid()).max(20).optional(),
+  endAllowanceTypeIds: z.array(uuidId()).max(20).optional(),
   requireSingleAllowanceRatePerMonth: z.boolean().optional(),
   note: z.string().trim().max(500).nullish(),
 });

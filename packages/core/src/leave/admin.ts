@@ -7,6 +7,7 @@ import { workSchedules } from "../db/schema/organisation.ts";
 import type { AppDeps } from "../deps.ts";
 import { isUniqueViolation } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { ensureLeaveSetup, loadLeaveSettings } from "./defaults.ts";
 import { assertPolicyAtLeastStatutory } from "./entitlement.ts";
 import { isoDate, type LeaveActor } from "./service.ts";
@@ -239,7 +240,7 @@ export async function removeHoliday(deps: AppDeps, actor: LeaveActor, id: string
 export const settingsSchema = z.object({
   offDayHoliday: z.enum(["extra_pay", "next_working_day"]),
   unpaidServiceRule: z.enum(["none", "whole_month", "any_day"]),
-  fullTimeScheduleId: z.uuid().nullable(),
+  fullTimeScheduleId: uuidId().nullable(),
 });
 
 export async function getSettings(deps: AppDeps, orgId: string) {

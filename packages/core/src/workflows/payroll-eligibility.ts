@@ -8,7 +8,14 @@ import type { Db } from "../db/types.ts";
 
 const EARNINGS_KINDS = ["bonus", "commission", "backpay", "other_earning", "overtime", "hours", "days_worked"];
 
-/** Immutable audit provenance survives item edits/deletion and a later grant of the owner role. */
+/**
+ * Immutable audit provenance survives item edits/deletion and a later grant of the owner role.
+ *
+ * "Own earnings" is re-derived from the IDs in every event (the editor's employee record equals the
+ * item's employee, in canonical lowercase, and the item sets earnings), never from the stored
+ * `selfEarnings` flag alone: an event written before request IDs were canonicalised can say
+ * `selfEarnings: false` for an employee ID typed in capitals. The audit event is left untouched.
+ */
 export async function selfEarningsEditors(db: Db, orgId: string, runId: string) {
   return db
     .selectDistinct({ membershipId: memberships.id, name: users.displayName })
@@ -23,7 +30,7 @@ export async function selfEarningsEditors(db: Db, orgId: string, runId: string) 
       and(
         eq(payrollRunItems.orgId, auditEvents.orgId),
         eq(payrollRunItems.runId, runId),
-        sql`${payrollRunItems.id}::text = ${auditEvents.meta}->>'itemId'`,
+        sql`${payrollRunItems.id}::text = lower(${auditEvents.meta}->>'itemId')`,
       ),
     )
     .where(
@@ -34,10 +41,10 @@ export async function selfEarningsEditors(db: Db, orgId: string, runId: string) 
         inArray(auditEvents.action, ["payroll.item_added", "payroll.item_updated"]),
         or(
           sql`${auditEvents.meta}->>'selfEarnings' = 'true'`,
-          // Older audit entries lack the flag. Adds name the employee; updates can use the item.
+          // Events from before the flag existed, or recorded with capitals in the employee ID, can say
+          // false or nothing. Adds name the employee; updates can use the item.
           and(
-            sql`${auditEvents.meta}->>'selfEarnings' is null`,
-            sql`${memberships.employeeId}::text = coalesce(${auditEvents.meta}->>'employeeId', ${payrollRunItems.employeeId}::text)`,
+            sql`${memberships.employeeId}::text = lower(coalesce(${auditEvents.meta}->>'employeeId', ${payrollRunItems.employeeId}::text))`,
             inArray(sql<string>`${auditEvents.meta}->>'kind'`, EARNINGS_KINDS),
           ),
         ),

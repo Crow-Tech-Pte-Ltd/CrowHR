@@ -5,6 +5,7 @@ import { auditContext, recordAudit } from "../audit/audit.ts";
 import { assistantGrants } from "../db/schema/assistant.ts";
 import { organisations } from "../db/schema/organisations.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { assistantProvider } from "./clients.ts";
 import { assistantAvailable, assistantResource, isAssistantEnabled, setAssistantEnabled } from "./settings.ts";
@@ -60,7 +61,7 @@ export const assistantModule = defineModule({
       access: "authenticated",
       responses: {
         200: z.object({
-          connections: z.array(z.object({ id: z.uuid(), provider: z.string(), connectedAt: z.iso.datetime() })),
+          connections: z.array(z.object({ id: uuidId(), provider: z.string(), connectedAt: z.iso.datetime() })),
         }),
       },
       handler: async ({ auth, deps }) => {
@@ -102,7 +103,7 @@ export const assistantModule = defineModule({
       summary: "Disconnect one of my AI assistants",
       access: "authenticated",
       allowDuringMfaEnrolment: true,
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 204: null },
       errors: ["not_found"],
       handler: async ({ c, deps, auth, params }) => {

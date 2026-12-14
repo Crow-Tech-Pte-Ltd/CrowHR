@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { uuidId } from "../http/canonical-ids.ts";
 import { appendixEntryInput } from "./files/ir8a-appendix-input.ts";
 import { DEDUCTION_CATEGORY_KEYS } from "./rules.ts";
 
@@ -60,7 +61,7 @@ export const totalsSchema = z.object({
 });
 
 export const runSchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   kind: z.enum(["regular", "off_cycle", "adjustment"]),
   offCycleReason: z.enum(["final_pay", "bonus"]).nullable(),
   month,
@@ -68,14 +69,14 @@ export const runSchema = z.object({
   periodEnd: isoDate,
   payDate: isoDate,
   status: z.enum(["draft", "in_review", "approved", "paid"]),
-  employeeIds: z.array(z.uuid()).nullable(),
-  adjustsRunId: z.uuid().nullable(),
-  supersededByRunId: z.uuid().nullable(),
+  employeeIds: z.array(uuidId()).nullable(),
+  adjustsRunId: uuidId().nullable(),
+  supersededByRunId: uuidId().nullable(),
   reopenReason: z.string().nullable(),
   approvalRequestId: z.string().nullable(),
-  submittedBy: z.uuid().nullable(),
+  submittedBy: uuidId().nullable(),
   submittedAt: z.string().nullable(),
-  decidedBy: z.uuid().nullable(),
+  decidedBy: uuidId().nullable(),
   decidedAt: z.string().nullable(),
   decisionComment: z.string().nullable(),
   selfApproved: z.boolean(),
@@ -105,8 +106,8 @@ export const runSummarySchema = runSchema.pick({
 });
 
 export const rowSchema = z.object({
-  payslipId: z.uuid(),
-  employeeId: z.uuid(),
+  payslipId: uuidId(),
+  employeeId: uuidId(),
   employeeNumber: z.string(),
   name: z.string(),
   department: z.string().nullable(),
@@ -131,21 +132,21 @@ export const rowSchema = z.object({
 export const overviewSchema = z.object({
   run: runSchema,
   rows: z.array(rowSchema),
-  issues: z.array(issueSchema.extend({ employeeId: z.uuid().nullable(), employeeName: z.string().nullable() })),
+  issues: z.array(issueSchema.extend({ employeeId: uuidId().nullable(), employeeName: z.string().nullable() })),
   changes: z.object({
-    comparedWith: z.object({ runId: z.uuid(), month }).nullable(),
+    comparedWith: z.object({ runId: uuidId(), month }).nullable(),
     headline: z.string(),
     items: z.array(
       z.object({
         kind: z.enum(["joined", "left", "basic_changed", "new_item", "net_changed", "not_in_run", "residency"]),
-        employeeId: z.uuid(),
+        employeeId: uuidId(),
         name: z.string(),
         text: z.string(),
       }),
     ),
   }),
-  adjustment: z.object({ ofRunId: z.uuid(), ofMonth: month }).nullable(),
-  supersededBy: z.uuid().nullable(),
+  adjustment: z.object({ ofRunId: uuidId(), ofMonth: month }).nullable(),
+  supersededBy: uuidId().nullable(),
 });
 
 const lineSchema = z.object({
@@ -272,8 +273,8 @@ export const itemKinds = [
 ] as const;
 
 export const itemSchema = z.object({
-  id: z.uuid(),
-  employeeId: z.uuid(),
+  id: uuidId(),
+  employeeId: uuidId(),
   kind: z.enum(itemKinds),
   label: z.string(),
   amountCents: cents.nullable(),
@@ -287,15 +288,15 @@ export const itemSchema = z.object({
   periodEnd: isoDate.nullable(),
   deductionCategory: z.enum(DEDUCTION_CATEGORY_KEYS).nullable(),
   source: z.enum(["manual", "attendance"]),
-  copiedFromItemId: z.uuid().nullable(),
-  overtimeSourceId: z.uuid().nullable(),
+  copiedFromItemId: uuidId().nullable(),
+  overtimeSourceId: uuidId().nullable(),
   holidayDate: isoDate.nullable(),
 });
 
 export const itemInputSchema = z.object({
-  overtimeSourceId: z.uuid().nullable().optional(),
+  overtimeSourceId: uuidId().nullable().optional(),
   holidayDate: isoDate.nullable().optional(),
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   kind: z.enum(itemKinds),
   label: z.string().trim().min(1, "Give the item a label the employee will understand, e.g. 'Year-end bonus'.").max(80),
   amountCents: z.number().int().safe().nonnegative().nullable().optional(),
@@ -318,8 +319,8 @@ export const itemInputSchema = z.object({
 
 export const employeeDetailSchema = z.object({
   run: runSummarySchema,
-  employeeId: z.uuid(),
-  payslipId: z.uuid().nullable(),
+  employeeId: uuidId(),
+  payslipId: uuidId().nullable(),
   employeeName: z.string().nullable(),
   input: z.record(z.string(), z.unknown()).nullable(),
   inputHash: z.string().nullable(),
@@ -331,12 +332,12 @@ export const employeeDetailSchema = z.object({
 const slipLine = z.object({ label: z.string(), amountCents: cents, detail: z.string().nullable() });
 
 export const payslipViewSchema = z.object({
-  id: z.uuid(),
-  runId: z.uuid(),
+  id: uuidId(),
+  runId: uuidId(),
   runKind: z.enum(["regular", "off_cycle", "adjustment"]),
   offCycleReason: z.enum(["final_pay", "bonus"]).nullable(),
   title: z.string(),
-  revision: z.object({ ofRunId: z.uuid(), previouslyPaidCents: cents }).nullable(),
+  revision: z.object({ ofRunId: uuidId(), previouslyPaidCents: cents }).nullable(),
   releasedAt: z.string().nullable(),
   employer: z.object({ legalName: z.string() }),
   employee: z.object({
@@ -396,8 +397,8 @@ export const payslipViewSchema = z.object({
 });
 
 export const payslipSummarySchema = z.object({
-  id: z.uuid(),
-  runId: z.uuid(),
+  id: uuidId(),
+  runId: uuidId(),
   title: z.string(),
   month,
   payDate: isoDate,
@@ -462,7 +463,7 @@ export const createRunSchema = z.object({
   month,
   payDate: isoDate.nullable().optional(),
   offCycleReason: z.enum(["final_pay", "bonus"]).nullable().optional(),
-  employeeIds: z.array(z.uuid()).max(500).nullable().optional(),
+  employeeIds: z.array(uuidId()).max(500).nullable().optional(),
 });
 
 const ir8aNote = z.object({ code: z.string(), message: z.string() });
@@ -484,7 +485,7 @@ export const ir8aPreviewSchema = z.object({
   ),
   records: z.array(
     z.object({
-      employeeId: z.uuid(),
+      employeeId: uuidId(),
       employeeName: z.string(),
       idMasked: z.string(),
       part: z.number().int(),
@@ -522,9 +523,9 @@ const appendixLine = z.object({
 });
 
 export const appendixEntrySchema = z.object({
-  id: z.uuid(),
+  id: uuidId(),
   year: z.number().int(),
-  employeeId: z.uuid(),
+  employeeId: uuidId(),
   employeeName: z.string(),
   kind: z.enum(["residence", "hotel", "car", "other", "share_gain"]),
   details: appendixEntryInput,
@@ -553,7 +554,7 @@ export const appendixListSchema = z.object({
   entries: z.array(appendixEntrySchema),
   employees: z.array(
     z.object({
-      employeeId: z.uuid(),
+      employeeId: uuidId(),
       employeeName: z.string(),
       appendix8aTotalCents: cents,
       benefitsInKind: z.number().int().describe("IR8A d8, whole dollars"),

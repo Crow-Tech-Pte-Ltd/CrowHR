@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { uuidId } from "../../http/canonical-ids.ts";
 import { defineRoute } from "../../http/route.ts";
 import { appendixEntrySchema, appendixListSchema } from "../api-schemas.ts";
 import { payrollActor } from "../routes.ts";
@@ -16,7 +17,7 @@ import {
  */
 
 const yearParams = z.object({ year: z.coerce.number().int().min(2000).max(2100) });
-const entryParams = z.object({ entryId: z.uuid() });
+const entryParams = z.object({ entryId: uuidId() });
 
 const exampleEntry = {
   kind: "residence",

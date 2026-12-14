@@ -10,11 +10,12 @@ A module is a directory under `packages/core/src/<module>/` that exports one `Ap
 ```ts
 // packages/core/src/teams/routes.ts
 import { z } from "zod";
+import { uuidId } from "../http/canonical-ids.ts";
 import { defineModule, defineRoute } from "../http/route.ts";
 import { listQuery, pageOf } from "../http/list.ts";
 import { AppError } from "../errors.ts";
 
-const team = z.object({ id: z.uuid(), name: z.string(), status: z.enum(["active", "archived"]) });
+const team = z.object({ id: uuidId(), name: z.string(), status: z.enum(["active", "archived"]) });
 
 export const teamsModule = defineModule({
   name: "teams",
@@ -26,7 +27,7 @@ export const teamsModule = defineModule({
       path: "/:id",
       summary: "Get a team",
       access: { permission: "org_structure:read" }, // a key of MATRIX in access/matrix.ts
-      request: { params: z.object({ id: z.uuid() }) },
+      request: { params: z.object({ id: uuidId() }) },
       responses: { 200: team },
       errors: ["not_found"],
       handler: async ({ deps, auth, params }) => {
@@ -44,6 +45,7 @@ Then add the module to `V1_MODULES` in `packages/core/src/app.ts`, run `bun run 
 Rules of the road:
 
 - **`access`** is required: `"public"`, `"authenticated"` (the handler limits itself to the caller's own data) or `{ permission }`. Narrow per record with the grant: `await grant.assertEmployee(row.employeeId)` (404 outside scope) or `grant.employeeFilter(...)` for lists.
+- **Record IDs** in a request use `uuidId()` from `http/canonical-ids.ts`, never a bare `z.uuid()` (a test fails on it): Postgres compares UUIDs case-insensitively but the services compare strings, so `uuidId()` hands handlers the lowercase form. A map keyed by ID uses `uuidRecord(value)`. Text that only looks like an ID (a provider's client ID, a payment reference) stays `z.string()`.
 - **Sensitive actions** set `recentAuth: true`.
 - **Responses** declare every status the handler can produce.
 - **Errors** say how to fix the problem; list extra codes in `errors`.

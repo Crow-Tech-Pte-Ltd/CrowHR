@@ -21,7 +21,7 @@ The web app, the [mobile apps](/docs/mobile-apps/) and integrations all use the 
 | Topic | Convention |
 | --- | --- |
 | Bodies | JSON only (`Content-Type: application/json`), camelCase field names. |
-| IDs | UUIDv7 strings. |
+| IDs | UUIDv7 strings. Responses use lowercase. Request fields that name a record accept either case and the server works with the lowercase form; text that merely looks like an ID (a note, a payment reference, an identity provider's client ID) is never changed. An object keyed by ID (such as `scheduleStartTimes`) that lists one ID twice in different cases is a 400 `validation_failed` naming the repeated key. |
 | Money | Integer cents, `…Cents` suffix (`basicPayCents: 450000`). Never floats. |
 | Dates | `YYYY-MM-DD` for calendar dates (Singapore local); ISO 8601 UTC for instants. |
 | Sensitive fields | Marked `x-sensitivity: salary`, `nric`, `bank` or `medical`. Omitted for readers without access and listed in `redactedFields`. NRIC/FIN is masked unless revealed through the dedicated endpoint. |

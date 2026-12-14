@@ -21,6 +21,7 @@ import { displayDate, isIsoDate } from "../employees/dates.ts";
 import { displayName } from "../employees/records.ts";
 import { isUniqueViolation } from "../employees/validation.ts";
 import { AppError } from "../errors.ts";
+import { uuidId } from "../http/canonical-ids.ts";
 import { notify } from "../notifications/notify.ts";
 import { submitApproval, withdrawSubject } from "../workflows/engine.ts";
 import { memberOf } from "./overtime.ts";
@@ -57,8 +58,8 @@ export const totalsView = z.object({
 export const timesheetStatus = z.enum(["submitted", "approved", "returned", "withdrawn", "reopened"]);
 
 export const timesheetView = z.object({
-  id: z.uuid(),
-  employee: z.object({ id: z.uuid(), name: z.string() }),
+  id: uuidId(),
+  employee: z.object({ id: uuidId(), name: z.string() }),
   periodStart: z.string(),
   periodEnd: z.string(),
   /** e.g. `1–31 Oct 2026`. */
@@ -77,12 +78,12 @@ export const timesheetView = z.object({
   reopenedAt: z.string().nullable(),
   reopenedBy: z.string().nullable(),
   reopenReason: z.string().nullable(),
-  approvalRequestId: z.uuid().nullable(),
+  approvalRequestId: uuidId().nullable(),
 });
 export type TimesheetView = z.input<typeof timesheetView>;
 
 export const submitInput = z.object({
-  employeeId: z.uuid().optional().meta({ description: "Default: your own timesheet." }),
+  employeeId: uuidId().optional().meta({ description: "Default: your own timesheet." }),
   date: isoDate.meta({ description: "Any date in the period, e.g. its first day." }),
 });
 

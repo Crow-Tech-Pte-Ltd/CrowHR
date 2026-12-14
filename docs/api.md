@@ -27,7 +27,7 @@ The diff is plain TypeScript (`packages/core/scripts/openapi-diff.ts`), so it ru
 | Topic | Convention |
 | --- | --- |
 | Bodies | JSON only (`Content-Type: application/json`). Field names are camelCase. |
-| IDs | UUIDv7 strings. |
+| IDs | UUIDv7 strings. Responses use lowercase. Request fields that name a record accept either case and the server works with the lowercase form; text that merely looks like an ID (a note, a payment reference, an identity provider's client ID) is never changed. An object keyed by ID (such as `scheduleStartTimes`) that lists one ID twice in different cases is a 400 `validation_failed` naming the repeated key. |
 | Money | Integer cents, `…Cents` suffix (`basicPayCents: 450000`). Never floats. |
 | Dates | `YYYY-MM-DD` for calendar dates (Singapore local); ISO 8601 UTC (`2026-10-31T01:00:00.000Z`) for instants. |
 | Sensitive fields | Marked `x-sensitivity: salary\|nric\|bank\|medical` in the document. Omitted for readers without access and listed in `redactedFields`. NRIC/FIN is masked (`S****567D`) unless revealed through the dedicated endpoint. |

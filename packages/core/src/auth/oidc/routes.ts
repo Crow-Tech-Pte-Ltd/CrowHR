@@ -11,6 +11,7 @@ import { oidcTransactions, type SsoProvider, ssoProviders, userIdentities } from
 import { organisations } from "../../db/schema/organisations.ts";
 import { users } from "../../db/schema/users.ts";
 import { AppError } from "../../errors.ts";
+import { uuidId } from "../../http/canonical-ids.ts";
 import { defineRoute } from "../../http/route.ts";
 import { createMfaChallenge, normaliseEmail } from "../credentials.ts";
 import { requireRecentAuth } from "../guards.ts";
@@ -174,11 +175,11 @@ export const oidcRoutes = [
       "Redirects to the identity provider (authorization code + PKCE S256, state and nonce kept server-side for 10 minutes). `purpose=test` is an owner's test sign-in; `purpose=link` links the provider to the signed-in user. `purpose=demo` (only on a server configured with `DEMO_SINGPASS_PROVIDER_ID` and `DEMO_SINGPASS_RETURN_URL`, only for that Singpass provider) is the in-browser demo's Singpass round trip: nobody is signed in or linked, and the browser returns to the demo with `singpass=ok` or `singpass=failed`.",
     access: "public",
     request: {
-      params: z.object({ providerId: z.uuid() }),
+      params: z.object({ providerId: uuidId() }),
       query: z.object({
         purpose: z.enum(["sign_in", "test", "link", "demo"]).default("sign_in"),
         invitation: z.string().min(20).max(200).optional(),
-        native: z.uuid().optional(),
+        native: uuidId().optional(),
       }),
     },
     responses: { 302: { description: "Redirect to the identity provider." } },
@@ -300,7 +301,7 @@ export const oidcRoutes = [
       "The only cookie-authenticated GET with side effects; protected by `state`. Validates the ID token (signature, issuer, audience, expiry, nonce) and the provider restrictions, links or matches the identity, then signs in.",
     access: "public",
     request: {
-      params: z.object({ providerId: z.uuid() }),
+      params: z.object({ providerId: uuidId() }),
       query: z.looseObject({ state: z.string().max(500).optional() }),
     },
     responses: { 302: { description: "Redirect into the app, or back to the sign-in page with an error." } },
@@ -663,7 +664,7 @@ export const oidcRoutes = [
     path: "/oidc/:providerId/jwks.json",
     summary: "Relying-party public keys for a provider (Singpass)",
     access: "public",
-    request: { params: z.object({ providerId: z.uuid() }) },
+    request: { params: z.object({ providerId: uuidId() }) },
     responses: { 200: z.object({ keys: z.array(z.looseObject({ kty: z.string(), kid: z.string().optional() })) }) },
     errors: ["not_found"],
     handler: async ({ c, params }) => {
